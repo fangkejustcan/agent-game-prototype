@@ -1,0 +1,4 @@
+interface:
+  display_name: "DevCast 视觉解说"
+  short_description: "跟随工程进度，转播真实绘制过程、独立素材和实机，圈注重点，缺少画面时绘制图解"
+  default_prompt: "请使用 $devcast-visual-host 主动转播最新的工程画面和绘制过程，按需在画面上标注并用中文解说。"

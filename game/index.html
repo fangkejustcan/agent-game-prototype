@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skybound · 云间旅途</title>
+    <style>
+      * {
+        margin: 0;
+      }
+      body {
+        background: #122139;
+        overflow: hidden;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        image-rendering: pixelated;
+        touch-action: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas width="480" height="270" aria-label="云间旅途，方向键移动，空格跳跃"></canvas>
+    <script src="tuning.js"></script>
+    <script src="scene.js"></script>
+    <script src="player.js"></script>
+    <script src="game.js"></script>
+  </body>
+</html>
