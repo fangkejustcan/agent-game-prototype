@@ -60,7 +60,7 @@ export function mediaContext(project, text, kind) {
 // streamed its reply. Never turn a standalone drawing into an overlay.
 export function resolveFrame(project, frame, task) {
   const version = mediaVersion(project)
-  if (task?.reel && (task.kind === 'process' || frame?.source === 'reel'))
+  if (task?.reel && (task.kind === 'process' || task.kind === 'feedback' || frame?.source === 'reel'))
     return replayFrame(task.reel.info, frame?.focus, frame?.source === 'reel' ? frame.title : undefined)
   if (frame?.source === 'reel') frame = null
   if (frame?.source) frame = { ...frame, version: task?.version ?? version }

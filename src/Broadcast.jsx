@@ -84,6 +84,7 @@ export function Storyboard({ frame, compact = false }) {
 }
 
 const reelType = {
+  feedback: '试玩现场',
   catalog: '现有素材',
   view: '工程查看',
   paint: '绘制回放',

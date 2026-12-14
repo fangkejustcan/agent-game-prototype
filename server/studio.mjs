@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { playtestRequest } from './playtest.mjs'
 import { Reels, reelBrief } from './reels.mjs'
 import { imagePath, mediaVersion, readFrame, visualCue } from '../src/broadcast.mjs'
 import {
@@ -89,6 +90,7 @@ export class Studio {
   constructor(project, publish, reference) {
     this.reference = reference
     this.reels = new Reels()
+    this.sentFeedback = new Set()
     this.captureQueue = Promise.resolve()
     this.captureEpoch = 0
     this.renders = new Map()
@@ -125,6 +127,7 @@ export class Studio {
       throw Error('直播记录和当前项目版本不一致')
     this.messages = snapshot.messages.filter((m) => !m.streaming).slice(-100)
     this.logs = snapshot.logs.slice(0, 100)
+    this.reels.restore(snapshot.reels, snapshot.shots)
     this.started = snapshot.started
     this.lastProgress = this.messages.filter((m) => m.role === 'engineer' && !m.patch).at(-1)?.text || ''
     this.say('system', '已恢复直播记录，重新创建的 Codex 线程将从当前工程继续。')
@@ -261,7 +264,7 @@ export class Studio {
     this.emit()
   }
 
-  async submit(role, text, kind = 'progress', reel) {
+  async submit(role, text, kind = 'progress', reel, feedbackImages) {
     if (!this.connected) throw Error('Codex 未连接')
     const client = this.client
     let task
@@ -312,9 +315,13 @@ export class Studio {
             ' 在 960×540 下的参考。优先用透明圈注指出本轮重点，实机操作后画面可能变化。'
           : '\n本轮无参考截图。无法确认位置时只切镜头，不要猜测。'
       }
-      await client.input(role, text, image)
+      await client.input(role, text, image, feedbackImages)
+      if (this.client !== client && kind === 'feedback') throw Error('连接已中断，无法确认试玩反馈是否送达')
     } catch (e) {
-      if (this.client !== client) return
+      if (this.client !== client) {
+        if (kind === 'feedback') throw e
+        return
+      }
       this.busy[role] = !!client.turns[role]
       if (role === 'host' && !this.busy.host) this.drawing = null
       this.emit()
@@ -629,7 +636,7 @@ export class Studio {
           if (task && valid) task.ok = true
           m.frame = valid ? frame : null
           m.text =
-            task !== this.drawing || ['repair', 'opening', 'process'].includes(task?.kind)
+            task !== this.drawing || ['repair', 'opening', 'process', 'feedback'].includes(task?.kind)
               ? caption.replace(/\[\[[^\]]*\]\]/g, '').trim()
               : this.hostCommands(caption)
           if (!m.text && !m.frame) this.messages = this.messages.filter((v) => v !== m)
@@ -754,6 +761,67 @@ export class Studio {
       return
     }
     await this.applyQueued()
+  }
+
+  async playtest(body) {
+    if (!this.connected) throw Error('请先连接 Codex，反馈仍保存在本机')
+    const { prompt, summary, images, lines, ids } = playtestRequest(this.project, body)
+    if (ids.every((key) => this.sentFeedback.has(key))) return
+    if (ids.some((key) => this.sentFeedback.has(key))) throw Error('部分反馈已发送，请仅勾选新意见')
+    this.awaitingRelay = null
+    this.taskTitle = '试玩改进 · ' + lines[0].text.slice(0, 36)
+    const text = '试玩反馈 · ' + lines.length + ' 条 · ' + images.length + ' 张截图\n' + summary
+    const user = this.say('user', text, { relay: true })
+    try {
+      await this.submit('engineer', prompt, 'feedback', undefined, images)
+    } catch (error) {
+      user.relay = false
+      user.text = '发送失败 · ' + text
+      this.emit()
+      throw error
+    }
+    for (const key of ids) this.sentFeedback.add(key)
+    this.log('host', '优先转交试玩反馈 · ' + lines.length + ' 条')
+    const labels = lines.filter((line) => line.image).map((line) => line.title)
+    const reel = this.reels.add(
+      'feedback',
+      [],
+      body.head,
+      images.map((image, i) => ({ image, label: labels[i] })),
+    )
+    if (reel) this.emit()
+    const client = this.client
+    const epoch = this.captureEpoch
+    const respond = async () => {
+      if (reel && !reel.guide && this.reference?.images) {
+        const guide = await this.reference
+          .images(
+            reel.frames.map((f) => f.image),
+            true,
+          )
+          .catch(() => null)
+        this.reels.setGuide(reel, guide)
+      }
+      // A newer viewer message must never be displaced by contact-sheet work.
+      if (
+        epoch !== this.captureEpoch ||
+        client !== this.client ||
+        !this.connected ||
+        this.messages.filter((m) => m.role === 'user').at(-1) !== user
+      )
+        return
+      await this.submit(
+        'host',
+        '用户已将下列试玩反馈优先发给工程。请结合试玩现场简短说明要改的地方，不要再转交或操作面板。\n' +
+          summary.slice(0, 3600),
+        'feedback',
+        reel,
+      )
+    }
+    respond().catch((e) => {
+      if (client === this.client) this.failure(e)
+    })
+    this.emit()
   }
 
   async chat(raw, explicit) {
@@ -902,6 +970,9 @@ export class Studio {
           this.awaitingRelay = null
           if (!this.client.turns.host) this.busy.host = false
           await Promise.all(roles.map((r) => this.client.interrupt(r)))
+          break
+        case 'playtest':
+          await this.playtest(body)
           break
         case 'chat':
           await this.chat(body.text, body.relay === true)

@@ -3,7 +3,8 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { unzipSync } from 'fflate'
 import path from 'node:path'
 import { createReference } from '../server/reference.mjs'
 import { fixture } from './fixture.mjs'
@@ -142,8 +143,29 @@ try {
     path.join(blank.path, 'art', '风 景.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="teal"/></svg>',
   )
-  await writeFile(path.join(blank.path, 'index.html'), '<h1>local</h1>')
+  const entry = '<style>body{background:#00e663}</style><h1>local</h1><input type="password">'
+  await writeFile(path.join(blank.path, 'index.html'), entry)
   await page.frameLocator('.screen iframe').getByText('local').waitFor()
+  await page.route('http://127.0.0.1:4318/**', (route) => route.fulfill({ json: { ready: false } }))
+  await button('试玩反馈').click()
+  await button('开始试玩').click()
+  await page.locator('.vt-shot img').waitFor()
+  assert.ok(
+    await page.locator('.vt-shot img').evaluate(async (img) => {
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0, 100, 100)
+      return ctx.getImageData(60, 60, 1, 1).data[1] > 210
+    }),
+  )
+  await page.frameLocator('.screen iframe').locator('input').pressSequentially('xyz')
+  await button('结束试玩').click()
+  await button('导出反馈 ZIP').waitFor()
+  assert.match(await page.locator('.vt-stats').innerText(), /0 次操作/)
+  await button('直播解说').click()
+  assert.equal(await readFile(path.join(blank.path, 'index.html'), 'utf8'), entry)
+  console.log('OK • HTML-only game capture, ignored form keys, unchanged project files')
   const realProject = await state()
   assert.deepEqual(realProject.assets, ['art/风 景.svg'])
   const reference = createReference(url)
@@ -376,6 +398,81 @@ try {
   await viewer.locator('.live-game iframe').waitFor({ timeout: 16000 })
   assert.equal(await gamePage.locator('canvas').getAttribute('data-playing'), '1')
   console.log('OK • new real footage, late narration, seeking, manual pin and return to interactive game')
+  // The embedded game's session is the only source of samples. No microphone,
+  // Whisper or real Codex instance is needed for this browser test.
+  const feedback = []
+  await viewer.route('http://127.0.0.1:4318/**', (route) => route.fulfill({ json: { ready: false } }))
+  await viewer.route('**/api/playtest', (route) => {
+    feedback.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  })
+  const viewerButton = (name) => viewer.getByRole('button', { name, exact: true })
+  await viewerButton('试玩反馈').click()
+  await viewerButton('开始试玩').click()
+  await viewer.locator('.vt-shot img').waitFor()
+  assert.equal(await viewer.getByLabel('选择直播画面').inputValue(), 'game')
+  await gamePage.locator('canvas').click({ position: { x: 112, y: 54 } })
+  await viewer.keyboard.press('Space')
+  await viewerButton('标记此刻').click()
+  await viewer.waitForSelector('.vt-note textarea:focus')
+  await viewer.getByLabel('试玩意见', { exact: true }).fill('跳跃再高一点')
+  await viewerButton('标记此刻').click()
+  await viewer.locator('.vt-note textarea').nth(1).waitFor()
+  await viewer.waitForSelector('.vt-note textarea:focus')
+  await viewer.locator('.vt-note textarea').first().fill('private note')
+  assert.equal(await viewer.locator('.vt-note textarea').nth(1).inputValue(), '跳跃再高一点')
+  await viewer.getByLabel('选中这条反馈').first().uncheck()
+  assert.equal(feedback.length, 0)
+  await viewerButton('发送给工程 Codex · 1').click()
+  await viewer.locator('.vt-note').getByText('已发送').waitFor()
+  assert.equal(feedback.length, 1)
+  assert.equal(feedback[0].projectId, base.project.id)
+  assert.equal(feedback[0].projectPath, base.trees[0].dir)
+  assert.equal(feedback[0].notes.length, 1)
+  assert.match(feedback[0].notes[0].screenshot, /^data:image\/jpeg;base64,\/9j\//)
+  assert.match(feedback[0].notes[0].context, /Canvas/)
+  assert.match(feedback[0].notes[0].context, /Space/)
+  assert.equal(feedback[0].notes[0].text, '跳跃再高一点')
+  assert.ok(!('audio' in feedback[0]) && !('transcript' in feedback[0]))
+  const nextBuild = { ...media, history: [base.history[1], base.history[0], ...base.history.slice(2)] }
+  await draw([gameMessage, assetMessage], nextBuild)
+  await viewer.locator('.vt-latest').waitFor()
+  assert.equal(await gamePage.locator('canvas').getAttribute('data-playing'), '1')
+  await viewer.locator('.vt-latest').click()
+  await viewer.locator('iframe[data-head="' + nextBuild.history[0].sha + '"]').waitFor()
+  await gamePage.locator('canvas').waitFor()
+  await viewer.waitForFunction(
+    () =>
+      document.querySelector('.vt-stats code')?.textContent ===
+      document.querySelector('iframe[data-head]')?.dataset.head.slice(0, 12),
+  )
+  await viewerButton('直播解说').click()
+  await draw([gameMessage, assetMessage], nextBuild)
+  await gamePage.locator('canvas').click({ position: { x: 84, y: 50 } })
+  await viewer.keyboard.press('Control+Shift+y')
+  await viewer.waitForSelector('.scene-asset')
+  await viewerButton('试玩反馈').click()
+  await viewerButton('导出反馈 ZIP').waitFor()
+  const download = viewer.waitForEvent('download')
+  await viewerButton('导出反馈 ZIP').click()
+  const zip = unzipSync(await readFile(await (await download).path()))
+  const archive = JSON.parse(new TextDecoder().decode(zip['session.json']))
+  assert.equal(archive.status, 'finished')
+  assert.equal(archive.notes.length, 2)
+  assert.ok(archive.frames.length >= 4)
+  assert.equal(archive.frames.at(-1).version, nextBuild.history[0].sha)
+  assert.ok(zip['report.md'] && zip['HANDOFF.json'] && zip['HANDOFF.md'])
+  assert.ok(Object.keys(zip).some((key) => key.startsWith('screenshots/')))
+  assert.ok(!zip['audio.webm'])
+  await viewerButton('返回试玩历史').click()
+  await viewer.locator('.vt-row').first().click()
+  await viewer.locator('.vt-shot img').waitFor()
+  await viewer.locator('.vt-note').getByText('已发送').waitFor()
+  await viewerButton('删除本机记录').click()
+  await viewerButton('确认删除').click()
+  await viewer.getByText('还没有试玩记录').waitFor()
+  await viewerButton('直播解说').click()
+  console.log('OK • mark in game, send selected screenshot, shortcut, follow, local history and ZIP')
   assert.equal(calls.length, 1)
   await draw([], { connected: false, visualHost: undefined })
   await viewer.locator('.mode:not(.online)').click()

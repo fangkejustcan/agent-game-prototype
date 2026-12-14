@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import { IconButton, Thumbnail, clock, Avatar } from './ui'
 
-import { broadcastFrames } from './broadcast.mjs'
+import { broadcastFrames, mediaVersion } from './broadcast.mjs'
 import { Broadcast, FrameStrip } from './Broadcast.jsx'
 const tabs = [
   ['play', '游戏预览', Gamepad2],
@@ -89,7 +89,7 @@ function Diff({ diff }) {
     </div>
   )
 }
-function Game({ game, s, version, trial, notify, embedded = false, hidden = false }) {
+function Game({ game, s, version, trial, playtestBuild, notify, embedded = false, hidden = false }) {
   const [muted, mute] = useState(true)
   const [paused, pause] = useState(false)
   const [full, expand] = useState(false)
@@ -99,21 +99,29 @@ function Game({ game, s, version, trial, notify, embedded = false, hidden = fals
   const gameFrame = useRef(null)
   const post = (type, props) => gameFrame.current?.contentWindow?.postMessage({ type, ...props }, '*')
   const current = version === s.history[0].sha
-  const ref = current && s.trees[0].dirty ? 'working' : version
+  const hold = current && playtestBuild
+  const live = mediaVersion(s)
+  const showing = current ? hold?.version || live : version
+  const prefs = current && s.tuning ? (showing === live ? trial : hold.trial) : undefined
+  const ref = showing.startsWith('working-') ? 'working' : showing
   const url =
-    '/play/' + s.project.id + '/' + ref + '/index.html' + (ref === 'working' ? '?v=' + s.liveVersion : '')
+    '/play/' +
+    s.project.id +
+    '/' +
+    ref +
+    '/index.html?devcast=playtest-v1' +
+    (ref === 'working' ? '&v=' + showing.slice(8) : '')
   // A cached iframe can fire load before the first passive effect runs.
   // Track what actually finished loading instead of clearing it on mount.
   const frameKey = url + '-' + reload
   const loaded = loadedKey === frameKey
-  const control = () =>
-    post('control', { muted, paused: paused || hidden, prefs: current ? trial : undefined })
+  const control = () => post('control', { muted, paused: paused || hidden, prefs })
   useEffect(() => {
     pause(false)
   }, [url])
   useEffect(() => {
     control()
-  }, [muted, paused, trial, loaded, hidden])
+  }, [muted, paused, prefs, loaded, hidden])
   useEffect(() => {
     game.current = {
       test(prefs) {
@@ -141,6 +149,8 @@ function Game({ game, s, version, trial, notify, embedded = false, hidden = fals
         return
       e.preventDefault()
       post('key', { code: e.code, down: e.type === 'keydown' })
+      if (!e.repeat)
+        window.dispatchEvent(new CustomEvent('devcast:gamekey', { detail: { type: e.type, key: e.code } }))
     }
     const blur = () => post('blur')
     function receive(e) {
@@ -178,6 +188,9 @@ function Game({ game, s, version, trial, notify, embedded = false, hidden = fals
       <iframe
         key={frameKey}
         ref={gameFrame}
+        data-playtest={showing}
+        data-head={hold?.head || version}
+        data-prefs={prefs ? JSON.stringify(prefs) : undefined}
         title={s.project.name + (embedded ? ' 直播实机' : ' 游戏')}
         sandbox="allow-scripts"
         src={url}
@@ -254,6 +267,7 @@ export default function Preview({
   open,
   game,
   trial,
+  playtestBuild,
   notify,
   pin,
   select,
@@ -320,7 +334,9 @@ export default function Preview({
       {s.warning && <p className="error">{s.warning}</p>}
       {visual ? (
         <Broadcast {...{ s, frames, pin, select, notify, drawing }}>
-          {(hidden, version) => <Game {...{ game, s, version, trial, notify, hidden }} embedded />}
+          {(hidden, version) => (
+            <Game {...{ game, s, version, trial, playtestBuild, notify, hidden }} embedded />
+          )}
         </Broadcast>
       ) : tab === 'play' || tab === 'visual' ? (
         (current ? !s.preview : selectedVersion?.preview === false) ? (
@@ -350,7 +366,7 @@ export default function Preview({
             </div>
           </section>
         ) : (
-          <Game {...{ s, version: selected, game, trial, notify }} />
+          <Game {...{ s, version: selected, game, trial, playtestBuild, notify }} />
         )
       ) : (
         <section className="viewer">

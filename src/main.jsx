@@ -5,7 +5,7 @@ import { Header, Dialog } from './ui'
 import { ProjectDialog } from './Projects'
 import Preview from './Preview'
 import Chat from './Chat'
-import { forDisplay, legacyOpening } from './broadcast.mjs'
+import { forDisplay, legacyOpening, mediaVersion } from './broadcast.mjs'
 import './style.css'
 import './projects.css'
 
@@ -53,12 +53,14 @@ function Workspace({ s, offline }) {
     setTab('visual')
     select(id)
   }
+  const [playtestBuild, holdBuild] = useState(null)
   const [draft, edit] = useState({})
   const [saving, save] = useState(false)
   const [toast, note] = useState('')
   const timer = useRef(null),
     game = useRef(null),
-    jump = useRef(null)
+    jump = useRef(null),
+    playtesting = useRef(false)
   const notify = (text) => {
     note(text)
     clearTimeout(timer.current)
@@ -74,7 +76,7 @@ function Workspace({ s, offline }) {
   }, [])
   const act = async (body, rethrow = false) => {
     try {
-      const r = await fetch('/api/action', {
+      const r = await fetch(body.type === 'playtest' ? '/api/playtest' : '/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, projectId: s.project.id }),
@@ -82,7 +84,7 @@ function Workspace({ s, offline }) {
       const data = await r.json()
       if (!r.ok) throw Error(data.error || '请求失败')
       if (body.type === 'connect') {
-        showFrame(null)
+        if (!playtesting.current) showFrame(null)
         // Pre-upgrade processes have no on-connect hook. Only the tab whose
         // connection succeeded can request an opening, never a passive viewer.
         if (!s.visualHost && !data.visualHost) {
@@ -141,7 +143,47 @@ function Workspace({ s, offline }) {
     }
     save(false)
   }
-  const shared = { state: s, act, choose, notify, trial, pin, select, showFrame }
+  // Hold the running iframe while another worktree changes. The game can be
+  // switched to the new build on demand without ending the recording.
+  const build = { head, version: mediaVersion(s), trial: s.tuning ? trial : null }
+  const tryLatest = () => {
+    holdBuild(build)
+    if (tab === 'visual' && document.querySelector('.live-game iframe')) select('game')
+    else choose(head)
+  }
+  const enterGame = () => {
+    playtesting.current = true
+    const live = tab === 'visual' && s.preview && document.querySelector('.live-game iframe')
+    holdBuild(build)
+    if (live) {
+      select('game')
+      setTab('visual')
+    } else if (tab !== 'play') choose(head)
+    else setTab('play')
+    return () => {
+      playtesting.current = false
+      holdBuild(null)
+      if (live) select((value) => (value === 'game' ? pin : value))
+    }
+  }
+  const canTryLatest =
+    s.preview &&
+    playtestBuild &&
+    (build.version !== playtestBuild.version || (tab === 'play' && selected !== head))
+  const shared = {
+    enterGame,
+    playtestBuild,
+    tryLatest: canTryLatest ? tryLatest : null,
+    open,
+    state: s,
+    act,
+    choose,
+    notify,
+    trial,
+    pin,
+    select,
+    showFrame,
+  }
   return (
     <>
       <Header state={s} open={open} offline={offline} />

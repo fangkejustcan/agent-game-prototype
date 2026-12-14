@@ -21,6 +21,7 @@ import {
   Headphones,
 } from 'lucide-react'
 import { Avatar, IconButton, clock } from './ui'
+import Playtest from './vibe/Playtest'
 import { Illustration } from './Broadcast.jsx'
 import { diffFiles, Stats } from './Preview'
 
@@ -268,7 +269,12 @@ export default function Chat({
   saving,
   notify,
   showFrame,
+  enterGame,
+  tryLatest,
+  open,
 }) {
+  const [testing, toggleTest] = useState(false)
+  const [recording, onRecording] = useState(false)
   const [text, type] = useState('')
   const [relay, forward] = useState(false)
   const [speaking, speak] = useState(false)
@@ -283,7 +289,7 @@ export default function Chat({
   }
   useLayoutEffect(() => {
     if (near || last.role === 'user') bottom()
-  }, [last.id, last.text, last.frame?.title, s.panel, s.busy.engineer, s.busy.host])
+  }, [testing, last.id, last.text, last.frame?.title, s.panel, s.busy.engineer, s.busy.host])
   useEffect(() => {
     for (const m of s.messages) {
       if (m.role === 'host' && !m.streaming && !lastSeen.current.has(m.id)) {
@@ -332,10 +338,19 @@ export default function Chat({
     }
   }
   return (
-    <aside>
+    <aside className={testing ? 'testing' : ''}>
       <div className="chat-head">
-        <Radio size={21} className="accent" />
-        <h2>直播解说</h2>
+        <button className="aside-tab" aria-pressed={!testing} onClick={() => toggleTest(false)}>
+          <Radio size={18} />
+          直播解说
+        </button>
+        <button
+          className={'aside-tab ' + (recording ? 'vt-live' : '')}
+          aria-pressed={testing}
+          onClick={() => toggleTest(true)}
+        >
+          试玩反馈
+        </button>
         <div className="spacer" />
         <button
           className={'voice ' + (speaking ? 'enabled' : '')}
@@ -350,6 +365,7 @@ export default function Chat({
           </span>
         </button>
       </div>
+      <Playtest {...{ s, enterGame, tryLatest, open, act, notify, onRecording }} visible={testing} />
       <div
         className="stream"
         ref={stream}

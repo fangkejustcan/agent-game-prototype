@@ -30,7 +30,9 @@ export class Reels {
       const hash = createHash('sha256').update(shot.image).digest('hex')
       const label = String(shot.label || '画面').slice(0, 90)
       // Two different files can be identical (e.g. the start of a sprite set).
-      const key = ['save', 'catalog', 'view', 'preview'].includes(kind) ? shot.label + ':' + hash : hash
+      const key = ['save', 'catalog', 'view', 'preview', 'feedback'].includes(kind)
+        ? shot.label + ':' + hash
+        : hash
       if (unique.has(key)) continue
       unique.add(key)
       frames.push({ image: shot.image, label })
@@ -40,9 +42,20 @@ export class Reels {
     const last = Array.from(this.items.values())
       .reverse()
       .find((r) => r.info.kind === kind)
-    if (last?.signature === signature && (kind !== 'view' || Date.now() - last.info.time < 20000)) return
+    if (
+      kind !== 'feedback' &&
+      last?.signature === signature &&
+      (kind !== 'view' || Date.now() - last.info.time < 20000)
+    )
+      return
     const title =
-      kind === 'paint' ? '画布绘制回放' : kind === 'generated' ? '生成图像' : files.slice(0, 2).join('、')
+      kind === 'feedback'
+        ? '试玩现场'
+        : kind === 'paint'
+          ? '画布绘制回放'
+          : kind === 'generated'
+            ? '生成图像'
+            : files.slice(0, 2).join('、')
     const info = {
       id: randomUUID(),
       kind,
@@ -75,6 +88,34 @@ export class Reels {
     }
   }
 
+  // The optional maintenance snapshot keeps old frame IDs referenced by chat.
+  restore(infos, shots) {
+    if (!Array.isArray(infos) || !shots) return
+    for (const info of infos.slice(-20)) {
+      if (!/^[a-f0-9-]{36}$/.test(info?.id) || this.get(info.id) || !Number.isFinite(info.time)) continue
+      const images = shots[info.id]
+      if (
+        !Array.isArray(images) ||
+        !Array.isArray(info.labels) ||
+        images.length !== info.labels.length ||
+        images.length > 12 ||
+        !images.every(validShot)
+      )
+        continue
+      const item = this.add(
+        info.kind,
+        [info.title],
+        info.version,
+        images.map((image, i) => ({ image, label: info.labels[i] })),
+      )
+      if (!item) continue
+      this.items.delete(item.info.id)
+      item.info.id = info.id
+      item.info.time = info.time
+      this.items.set(info.id, item)
+    }
+  }
+
   clear() {
     this.items.clear()
     this.bytes = 0
@@ -86,6 +127,7 @@ export function reelBrief(info) {
     paint: '当前代码的 Canvas 绘制顺序回放，不是开发时间线',
     preview: '独立预览页实拍',
     save: '文件保存时的快照',
+    feedback: '用户主动发送的试玩截图，按意见图号对应，不能声称已改好',
     catalog: '开播时项目中已有的素材',
     view: '工程刚查看的项目素材，未必有修改',
     generated: '工程生成图像',

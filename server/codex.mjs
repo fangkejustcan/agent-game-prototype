@@ -174,10 +174,12 @@ export class Codex {
   }
 
   // Serialize only RPC handshakes. A later user message steers an active turn immediately.
-  input(role, text, image) {
+  input(role, text, image, feedbackImages) {
     const submit = async () => {
       const input = [{ type: 'text', text, text_elements: [] }]
       if (role === 'host' && image) input.push({ type: 'image', url: image })
+      if (role === 'engineer' && feedbackImages)
+        for (const url of feedbackImages) input.push({ type: 'image', url })
       const threadId = this.threads[role]
       const turn = this.turns[role]
       if (turn) {
@@ -191,7 +193,8 @@ export class Codex {
       const reply = await this.request('turn/start', {
         threadId,
         input,
-        ...(role === 'host' ? { effort: 'low' } : {}),
+        // Keep a new playtest iteration short. Steering leaves the active turn unchanged.
+        ...(role === 'host' || feedbackImages ? { effort: 'low' } : {}),
       })
       if (reply.turn.status === 'inProgress') this.turns[role] = reply.turn.id
     }

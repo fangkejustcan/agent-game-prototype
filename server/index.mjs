@@ -6,6 +6,7 @@ import { build, createServer as viteServer } from 'vite'
 import { root } from './project.mjs'
 import { Library, pickDirectory } from './folders.mjs'
 import { createReference } from './reference.mjs'
+import { gameRecorder } from './playtest.mjs'
 import { Studio } from './studio.mjs'
 
 const dev = process.argv.includes('--dev')
@@ -201,18 +202,21 @@ async function handle(req, res) {
     }
     if (url.pathname === '/api/diff') return send({ diff: await project.patch(url.searchParams.get('ref')) })
     if (
-      ['/api/action', '/api/projects'].includes(url.pathname) &&
+      ['/api/action', '/api/projects', '/api/playtest'].includes(url.pathname) &&
       req.method === 'POST' &&
       req.headers['content-type'] === 'application/json'
     ) {
+      const feedback = url.pathname === '/api/playtest'
+      const limit = feedback ? 6800000 : 20000
       let raw = ''
       req.setEncoding('utf8')
       for await (const chunk of req) {
         raw += chunk
-        if (raw.length > 20000) throw Error('请求过长')
+        if (raw.length > limit) throw Error('请求过长')
       }
       const body = JSON.parse(raw)
       if (body.projectId !== project.info.id) throw Error('项目已切换，请刷新后重试')
+      if (feedback !== (body.type === 'playtest')) throw Error('请求类型不匹配')
       if (url.pathname === '/api/projects') {
         if (body.type === 'pick') return send({ path: await pickDirectory(body.start, body.create) })
         if (!['create', 'open'].includes(body.type)) throw Error('未知项目操作')
@@ -247,6 +251,13 @@ async function handle(req, res) {
           "frame-ancestors 'self'",
         ].join('; '),
       )
+      if (file === 'index.html' && url.searchParams.get('devcast') === 'playtest-v1') {
+        // Instrument only the interactive page, never reference renders or game files.
+        const html = content.toString('utf8')
+        const insert = html.search(/<script[\s>]/i)
+        const helper = '<script>;(' + gameRecorder.toString() + ')()</script>'
+        return res.end(insert < 0 ? html + helper : html.slice(0, insert) + helper + html.slice(insert))
+      }
       if (ref !== 'working') res.setHeader('Cache-Control', 'private, max-age=86400, immutable')
       res.end(content)
     } catch {

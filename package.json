@@ -8,12 +8,14 @@
   },
   "scripts": {
     "start": "node server/index.mjs",
+    "voice": "node scripts/voice.mjs",
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
-    "test": "node --test tests/studio.test.mjs tests/visual.test.mjs",
+    "test": "node --test tests/studio.test.mjs tests/visual.test.mjs tests/playtest.test.mjs",
     "test:browser": "node tests/browser.mjs"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "lucide-react": "0.468.0",
     "playwright": "1.50.1",
     "react": "18.3.1",
