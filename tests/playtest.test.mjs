@@ -198,12 +198,14 @@ test('confirmed feedback reaches both roles once and only completed edits sync w
     turn: { status: 'failed', error: { message: 'model disconnected' } },
   })
   assert.equal(p.history[0].sha, old)
+  assert.equal(s.state().playableBuild, undefined)
   assert.equal(p.trees[0].dirty, true)
   request.notes[0].id = 'next'
   await s.action(request)
   assert.equal(s.reels.list().length, 2)
   await s.handle({ role: 'engineer', type: 'done', turn: { status: 'completed' } })
   assert.notEqual(p.history[0].sha, old)
+  assert.equal(s.state().playableBuild, p.history[0].sha)
   assert.equal(p.trees[0].sha, p.trees[1].sha)
   assert.equal((await p.readSettings('host')).height, 3.6)
   assert.match(p.history[0].title, /试玩改进/)

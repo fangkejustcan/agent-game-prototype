@@ -14,8 +14,12 @@ import {
   CodeXml,
   Headphones,
   GitCommitHorizontal,
+  Gamepad2,
 } from 'lucide-react'
 import { IconButton, clock } from './Controls'
+import { Portrait } from './Portrait'
+import { ModelPicker } from './Cast.jsx'
+import { presenterFor } from './cast.mjs'
 import Playtest from './vibe/Playtest'
 import { Illustration } from './Broadcast.jsx'
 import './chat.css'
@@ -24,6 +28,14 @@ const panels = {
   jump: '跳跃调节器',
   look: '角色与场景',
   move: '移动与能力',
+}
+function speakMessage(message) {
+  const voice = presenterFor(message?.presenter)
+  const u = new SpeechSynthesisUtterance(message?.text || '语音已开启')
+  u.lang = 'zh-CN'
+  u.rate = voice.rate
+  u.pitch = voice.pitch
+  return u
 }
 const panelFields = {
   jump: ['height', 'airtime'],
@@ -222,14 +234,15 @@ function Message({ m, s, open, showFrame, grouped, showPanel }) {
   const visibleFrame = m.frame && (m.frame.source !== 'reel' || s.reels?.some((r) => r.id === m.frame.reel))
   if (m.role === 'system') return <div className="system-msg">{m.text}</div>
   const Icon = m.role === 'engineer' ? CodeXml : AudioLines
+  const presenter = m.role === 'host' && m.presenter && presenterFor(m.presenter)
   const user = m.role === 'user'
   return (
     <article className={'message ' + m.role + (grouped ? ' grouped' : '')}>
       <div className="message-body">
         {!user && !grouped && (
           <div className="who">
-            <Icon size={15} />
-            <strong>{m.role === 'engineer' ? '工程' : '解说'}</strong>
+            {presenter ? <Portrait id={presenter.id} size={23} /> : <Icon size={15} />}
+            <strong>{presenter ? presenter.name : m.role === 'engineer' ? '工程' : '解说'}</strong>
             <time title={clock(m.time, true)}>{clock(m.time)}</time>
           </div>
         )}
@@ -304,6 +317,7 @@ export default function Chat({
   heldVersion,
   recording,
   onRecording,
+  previewBuild,
 }) {
   const testing = section === 'feedback'
   const [tools, expand] = useState(false)
@@ -311,6 +325,38 @@ export default function Chat({
   const [relay, forward] = useState(false)
   const [speaking, speak] = useState(false)
   const [near, atEnd] = useState(true)
+  const presenter = presenterFor(s.preferences?.presenter)
+  const seenKey = 'devcast:playtest:' + s.project.id
+  const [seen, acknowledge] = useState(() => {
+    try {
+      return localStorage.getItem(seenKey)
+    } catch {
+      return null
+    }
+  })
+  const [launch, requestPlay] = useState(0)
+  const head = s.history[0].sha
+  // A running studio from before the upgrade already emits a version message.
+  const completed =
+    s.playableBuild === head ||
+    (!s.preferences &&
+      s.messages.some((m) => m.role === 'engineer' && m.patch === head && m.text === '已保存可试玩版本。'))
+  const build = s.preview && completed && !s.busy.engineer && !s.trees[0].dirty ? head : null
+  const dismissBuild = () => {
+    if (!build) return
+    acknowledge(build)
+    try {
+      localStorage.setItem(seenKey, build)
+    } catch {
+      /* Private windows may block site storage. */
+    }
+  }
+  const openBuild = () => {
+    if (recording) return
+    dismissBuild()
+    requestPlay((n) => n + 1)
+    previewBuild()
+  }
   const stream = useRef(null),
     editor = useRef(null),
     lastSeen = useRef(new Set(s.messages.map((m) => m.id)))
@@ -371,8 +417,7 @@ export default function Chat({
     for (const m of s.messages) {
       if (m.role === 'host' && !m.streaming && !lastSeen.current.has(m.id)) {
         if (speaking && m.text && 'speechSynthesis' in window) {
-          const utterance = new SpeechSynthesisUtterance(m.text)
-          utterance.lang = 'zh-CN'
+          const utterance = speakMessage(m)
           window.speechSynthesis.speak(utterance)
         }
         lastSeen.current.add(m.id)
@@ -387,10 +432,7 @@ export default function Chat({
     speak(!speaking)
     if (speaking) window.speechSynthesis.cancel()
     else {
-      const u = new SpeechSynthesisUtterance(
-        s.messages.filter((m) => m.role === 'host').at(-1)?.text || '语音已开启',
-      )
-      u.lang = 'zh-CN'
+      const u = speakMessage(s.messages.findLast((m) => m.role === 'host'))
       u.onerror = (e) => {
         if (!['interrupted', 'canceled'].includes(e.error)) {
           notify('系统语音不可用，请检查中文语音包')
@@ -437,6 +479,18 @@ export default function Chat({
           试玩反馈
         </button>
         <span className="spacer" />
+        {!testing && s.preferences && (
+          <button
+            className="host-picker"
+            aria-label="选择解说员"
+            title={presenter.name + ' · ' + presenter.style + ' · 切换解说员'}
+            onClick={() => open('settings')}
+          >
+            <Portrait id={presenter.id} />
+            <span>{presenter.name}</span>
+            <ChevronDown size={12} />
+          </button>
+        )}
         {!testing && (
           <IconButton
             className="voice"
@@ -449,7 +503,9 @@ export default function Chat({
         )}
       </div>
       <Playtest
-        {...{ s, enterGame, tryLatest, open, act, notify, recording, onRecording }}
+        {...{ s, enterGame, tryLatest, open, act, notify, recording, onRecording, launch }}
+        onStart={dismissBuild}
+        newBuild={build && build !== seen ? openBuild : null}
         visible={testing}
       />
       <div
@@ -466,13 +522,17 @@ export default function Chat({
             key={m.id}
             {...{ m, s, open, showFrame }}
             showPanel={s.tuning && !tools && request === m && m.panel === s.panel ? () => expand(true) : null}
-            grouped={m.role === messages[i - 1]?.role && m.time - messages[i - 1].time < 90000}
+            grouped={
+              m.role === messages[i - 1]?.role &&
+              m.presenter === messages[i - 1]?.presenter &&
+              m.time - messages[i - 1].time < 90000
+            }
           />
         ))}
         {(s.busy.host || s.busy.engineer) && (
           <div className="thinking">
             <LoaderCircle size={13} className="spin" />
-            {s.busy.engineer ? '工程正在开发…' : '解说正在准备画面…'}
+            {s.busy.engineer ? '工程正在开发…' : (s.preferences ? presenter.name : '解说') + '正在准备画面…'}
           </div>
         )}
         {!!Object.keys(s.queued).length && <div className="thinking">已记录调参，等待工程保存。</div>}
@@ -493,6 +553,28 @@ export default function Chat({
           ) : (
             <Panel {...{ s, trial, update, reset, apply, saving, act, close: () => expand(false) }} />
           ))}
+        {build && build !== seen && !recording && (
+          <div className="build-invite" key={build} role="status">
+            <button
+              className="build-open"
+              aria-label="新版已就绪，前往试玩反馈"
+              title={s.history[0].title}
+              onClick={openBuild}
+            >
+              <Gamepad2 size={21} />
+              <span>
+                新版已就绪<small>{s.history[0].title}</small>
+              </span>
+              <strong>
+                试玩反馈
+                <ChevronRight size={15} />
+              </strong>
+            </button>
+            <IconButton label="忽略这次试玩提醒" onClick={dismissBuild}>
+              <X />
+            </IconButton>
+          </div>
+        )}
         <div className={'entry' + (relay ? ' directing' : '')}>
           <textarea
             ref={editor}
@@ -545,10 +627,13 @@ export default function Chat({
                 title="调节游戏参数"
               >
                 <SlidersHorizontal size={14} />
-                调参
+                <span>调参</span>
               </button>
             )}
             <span className="spacer" />
+            {s.preferences && !testing && !collapsed && (
+              <ModelPicker s={s} act={act} role={relay ? 'engineer' : 'host'} />
+            )}
             <IconButton className="send" label="发送" disabled={!text.trim()} onClick={send}>
               <ArrowUp size={18} />
             </IconButton>

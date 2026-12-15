@@ -184,9 +184,13 @@ export function readFrame(raw = '', partial = false) {
 export function forDisplay(message) {
   if (message.role === 'user' && message.text === legacyOpening)
     return { ...message, role: 'system', text: '已向旧版解说会话发送自动绘图要求' }
-  if (message.role !== 'host' || message.frame) return message
-  const { caption, frame } = readFrame(message.partial || message.text, message.streaming)
-  return { ...message, text: caption, frame }
+  if (message.role !== 'host') return message
+  if (!message.frame) {
+    const { caption, frame } = readFrame(message.partial || message.text, message.streaming)
+    message = { ...message, text: caption, frame }
+  }
+  if (!message.presenter || !message.frame || message.frame.source === 'reel') return message
+  return { ...message, frame: { ...message.frame, presenter: message.presenter } }
 }
 
 export function allowedImage(svg) {
@@ -201,8 +205,17 @@ export function allowedImage(svg) {
   )
 }
 
-export function imageSource(svg) {
+export function imageSource(svg, presenter) {
   if (!allowedImage(svg)) return ''
+  // Respect the host's explicit ink. Only supply missing type/pen defaults.
+  const font =
+    presenter === 'sketch'
+      ? 'KaiTi, STKaiti, cursive'
+      : presenter === 'blueprint'
+        ? 'Consolas, Microsoft YaHei, monospace'
+        : presenter === 'arcade'
+          ? 'Consolas, SimHei, monospace'
+          : 'Microsoft YaHei, sans-serif'
   const source = svg.replace(
     /^<svg\b([^>]*)>/i,
     (_, attrs) =>
@@ -210,7 +223,9 @@ export function imageSource(svg) {
       (/\bxmlns\s*=/.test(attrs) ? '' : 'xmlns="http://www.w3.org/2000/svg" ') +
       (/viewBox\s*=/i.test(attrs) ? '' : 'viewBox="0 0 800 420" ') +
       (/\bfill\s*=/.test(attrs) ? '' : 'fill="#e9f2fe" ') +
-      (/font-family\s*=/.test(attrs) ? '' : 'font-family="Microsoft YaHei, sans-serif" ') +
+      (/font-family\s*=/.test(attrs) ? '' : 'font-family="' + font + '" ') +
+      (presenter === 'sketch' && !/stroke-linecap\s*=/.test(attrs) ? 'stroke-linecap="round" ' : '') +
+      (presenter === 'arcade' && !/shape-rendering\s*=/.test(attrs) ? 'shape-rendering="crispEdges" ' : '') +
       attrs +
       '>',
   )

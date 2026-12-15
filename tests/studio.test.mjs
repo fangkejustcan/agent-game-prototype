@@ -5,9 +5,109 @@ import path from 'node:path'
 import { Project, validate } from '../server/project.mjs'
 import { Studio, parseLocal } from '../server/studio.mjs'
 import { Codex } from '../server/codex.mjs'
+import { preferenceStore } from '../server/preferences.mjs'
+import { resolveChoice } from '../src/cast.mjs'
 import { Library } from '../server/folders.mjs'
 import { execFileSync } from 'node:child_process'
 import { fixture } from './fixture.mjs'
+
+test('catalog reads the local Codex models and efforts without exposing unrelated config', async () => {
+  const c = new Codex(() => {})
+  const pages = []
+  c.request = async (method, params) => {
+    if (method === 'config/read')
+      return { config: { model: 'main', model_reasoning_effort: 'medium', other: 'private' } }
+    assert.equal(method, 'model/list')
+    pages.push(params.cursor)
+    if (!params.cursor)
+      return {
+        data: [
+          { id: 'hidden', hidden: true },
+          {
+            id: 'shortcut',
+            model: 'main',
+            displayName: 'Primary',
+            supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'medium' }],
+            defaultReasoningEffort: 'high',
+          },
+        ],
+        nextCursor: 'more',
+      }
+    return {
+      data: [
+        { model: 'lite', inputModalities: ['text'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }] },
+      ],
+    }
+  }
+  const catalog = await c.models()
+  assert.deepEqual(pages, [undefined, 'more'])
+  assert.deepEqual(
+    catalog.models.map((m) => m.id),
+    ['main', 'lite'],
+  )
+  assert.equal(catalog.models[1].images, false)
+  assert.doesNotMatch(JSON.stringify(catalog), /private/)
+  assert.deepEqual(resolveChoice({}, 'engineer', catalog), { model: 'main', effort: 'medium' })
+  assert.deepEqual(resolveChoice({}, 'host', catalog), { model: 'main', effort: 'high' })
+})
+
+test('per-project settings control real turn parameters, never replace a running turn and restore CLI defaults', async (t) => {
+  const f = await fixture()
+  t.after(() => f.clean())
+  const store = await preferenceStore(f.dir, 'game')
+  const studio = new Studio({ state: () => ({}), history: [{ sha: 'one' }], diff: '' }, () => {}, null, store)
+  const requests = []
+  const c = new Codex(() => {})
+  c.threads = { engineer: 'eng', host: 'talk' }
+  c.defaults = { engineer: { model: 'main', effort: 'medium' }, host: { model: 'main', effort: 'medium' } }
+  c.models = async () => ({
+    models: [
+      { id: 'main', effort: 'medium', efforts: ['low', 'medium', 'high'] },
+      { id: 'lite', effort: 'low', efforts: ['low'] },
+    ],
+  })
+  c.request = async (method, params) => {
+    requests.push({ method, ...params })
+    return { turn: { id: 't' + requests.length, status: 'inProgress' } }
+  }
+  studio.client = c
+  studio.connected = true
+  const settings = {
+    presenter: 'blueprint',
+    engineer: { model: 'main', effort: 'high' },
+    host: { model: 'lite', effort: 'low' },
+  }
+  const configure = (preferences) => studio.action({ type: 'configure', preferences })
+  await configure(settings)
+  await assert.rejects(configure({ host: { model: 'lite', effort: 'high' } }), /强度/)
+  await assert.rejects(configure({ engineer: { model: 'made-up', effort: '' } }), /不可用/)
+  await assert.rejects(configure({ presenter: 'other' }), /解说员/)
+  assert.deepEqual((await preferenceStore(f.dir, 'game')).value, settings)
+  assert.notEqual((await preferenceStore(f.dir, 'other')).value.presenter, settings.presenter)
+  await studio.submit('engineer', 'update', 'feedback', undefined, [])
+  assert.equal(requests[0].input[0].text, 'update')
+  assert.equal(requests[0].model, 'main')
+  assert.equal(requests[0].effort, 'high')
+  await studio.submit('host', '计划')
+  assert.equal(requests[1].threadId, 'talk')
+  assert.equal(requests[1].model, 'lite')
+  assert.equal(requests[1].effort, 'low')
+  assert.match(requests[1].input[0].text, /阿尺.*工程蓝图/)
+  await configure({ presenter: 'arcade', engineer: { model: '', effort: '' } })
+  await studio.submit('engineer', 'priority')
+  assert.equal(requests[2].method, 'turn/steer')
+  assert.ok(!('model' in requests[2]) && !('effort' in requests[2]))
+  delete c.turns.engineer
+  await studio.submit('engineer', 'new turn')
+  assert.equal(requests[3].effort, 'medium')
+  await studio.handle({ role: 'host', type: 'message', id: 'hint', text: '进度' })
+  assert.equal(studio.messages.at(-1).presenter, 'blueprint')
+  delete c.turns.host
+  await studio.submit('host', '新进度')
+  assert.match(requests[4].input[0].text, /火花.*像素街机/)
+  await studio.handle({ role: 'host', type: 'message', id: 'next', text: '新进度' })
+  assert.equal(studio.messages.at(-1).presenter, 'arcade')
+})
 
 test('only supported settings and in-range values can be written', () => {
   for (const bad of [

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { Projects } from './Projects'
 import { IconButton, Modal, RecordingStatus } from './Controls'
+import { CatalogStatus, RoleOptions, Presenters, useCatalog } from './Cast.jsx'
 
 function Runtime({ since }) {
   const [now, tick] = useState(Date.now())
@@ -128,14 +129,20 @@ export function Header({
 export function Settings({ state: s, close, act, iterate }) {
   const [busy, work] = useState(false)
   const [error, report] = useState('')
+  const [patch, edit] = useState({})
+  const preferences = { ...s.preferences, ...patch }
+  const changed = Object.keys(patch).length > 0
+  const catalog = useCatalog(s)
   const active = s.busy.host || s.busy.engineer
-  const action = async () => {
+  const action = async (saveOnly = false) => {
     work(true)
     report('')
     try {
-      if (!iterate || !s.connected) await act({ type: s.connected ? 'disconnect' : 'connect' }, true)
+      if (saveOnly || (s.connected && changed)) await act({ type: 'configure', preferences: patch }, true)
+      else if (!s.connected) await act({ type: 'connect', ...(changed && { preferences: patch }) }, true)
+      else if (!iterate) await act({ type: 'disconnect' }, true)
       close()
-      if (iterate) await iterate()
+      if (iterate && !saveOnly) await iterate()
     } catch (e) {
       report(e.message)
     } finally {
@@ -145,6 +152,16 @@ export function Settings({ state: s, close, act, iterate }) {
   return (
     <Modal kind="settings" title={s.connected ? 'Codex 会话' : '连接 Codex'} close={close} busy={busy}>
       <div className="dialog-body">
+        {s.preferences && (
+          <>
+            <Presenters
+              value={preferences.presenter}
+              change={(presenter) => edit({ ...patch, presenter })}
+              disabled={busy}
+            />
+            <CatalogStatus catalog={catalog} />
+          </>
+        )}
         <div className="roles">
           {s.trees.map((t) => {
             const host = t.role === 'host'
@@ -153,8 +170,20 @@ export function Settings({ state: s, close, act, iterate }) {
                 {host ? <AudioLines size={18} /> : <FileCode2 size={18} />}
                 <span>
                   <strong>{host ? '解说 Codex' : '工程 Codex'}</strong>
-                  <small>{host ? '讲解进度，展示画面和素材' : '修改游戏并保存到本地 Git'}</small>
+                  {!s.preferences && (
+                    <small>{host ? '讲解进度，展示画面和素材' : '修改游戏并保存到本地 Git'}</small>
+                  )}
                 </span>
+                {s.preferences && (
+                  <RoleOptions
+                    s={s}
+                    role={t.role}
+                    choice={preferences[t.role]}
+                    catalog={catalog}
+                    disabled={busy}
+                    change={(value) => edit({ ...patch, [t.role]: value })}
+                  />
+                )}
                 {s.connected && (
                   <small className={s.busy[t.role] ? 'accent' : ''}>
                     {s.busy[t.role] ? (host ? '解说中' : '开发中') : '就绪'}
@@ -164,6 +193,7 @@ export function Settings({ state: s, close, act, iterate }) {
             )
           })}
         </div>
+        {catalog.error && <p>{catalog.error}</p>}
         {s.connected ? (
           <div className="row session-duration">
             工作台已运行 <Runtime since={s.started} />
@@ -177,17 +207,25 @@ export function Settings({ state: s, close, act, iterate }) {
         {iterate ? (
           <p>确认后，工程 Codex 将按已选的试玩反馈修改当前项目。</p>
         ) : (
-          s.connected && active && <p>任务结束或停止后可以断开连接。</p>
+          s.connected &&
+          active && <p>{changed ? '当前任务保持原设置，下一轮生效。' : '任务结束或停止后可以断开连接。'}</p>
         )}
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
+      </div>
+      <div className="settings-actions row">
+        {!s.connected && changed && !iterate && (
+          <button className="outline" disabled={busy} onClick={() => action(true)}>
+            仅保存设置
+          </button>
+        )}
         <button
-          className={s.connected && !iterate ? 'outline' : 'primary'}
-          disabled={busy || !!(!iterate && s.connected && active)}
-          onClick={action}
+          className={s.connected && !iterate && !changed ? 'outline' : 'primary'}
+          disabled={busy || !!(!iterate && s.connected && active && !changed)}
+          onClick={() => action()}
         >
           {busy
             ? '请稍候…'
@@ -196,7 +234,9 @@ export function Settings({ state: s, close, act, iterate }) {
                 ? '迭代修改'
                 : '连接并迭代修改'
               : s.connected
-                ? '断开连接'
+                ? changed
+                  ? '保存设置'
+                  : '断开连接'
                 : '连接 Codex'}
         </button>
       </div>

@@ -39,14 +39,16 @@ export class Codex {
     this.threads = {}
     this.turns = {}
     this.lanes = {}
+    this.defaults = {}
+    this.running = {}
   }
 
-  async connect(dirs, tuning = true) {
+  async initialize(cwd) {
     const win = process.platform === 'win32'
     const child = (this.child = spawn(
       win ? 'cmd.exe' : 'codex',
       win ? ['/d', '/s', '/c', 'codex.cmd app-server'] : ['app-server'],
-      { cwd: dirs.engineer, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+      { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
     ))
     this.lines = createInterface({ input: child.stdout })
     this.lines.on('line', (line) => {
@@ -62,9 +64,61 @@ export class Codex {
     child.stdin.on('error', () => {})
     child.once('error', () => this.lost('无法运行 Codex CLI，请检查安装及 PATH'))
     child.once('exit', () => this.lost('Codex CLI 已退出'))
+    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.1.0' } })
+    this.send({ method: 'initialized', params: {} })
+  }
+
+  // Inspect the installed provider without creating threads or starting a turn.
+  static async inspectModels(cwd) {
+    const client = new Codex(() => {})
     try {
-      await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.1.0' } })
-      this.send({ method: 'initialized', params: {} })
+      await client.initialize(cwd)
+      return await client.models()
+    } finally {
+      client.close()
+    }
+  }
+
+  async models() {
+    const models = []
+    const seen = new Set()
+    let cursor
+    do {
+      const page = await this.request('model/list', { limit: 100, cursor })
+      for (const row of page.data) {
+        const id = row.model || row.id
+        if (!id || row.hidden || models.some((m) => m.id === id)) continue
+        const efforts = [
+          ...new Set((row.supportedReasoningEfforts || []).map((v) => v.reasoningEffort).filter(Boolean)),
+        ]
+        models.push({
+          id,
+          name: row.displayName || id,
+          efforts,
+          effort: row.defaultReasoningEffort || efforts[0],
+          isDefault: !!row.isDefault,
+          images: !row.inputModalities || row.inputModalities.includes('image'),
+        })
+      }
+      cursor = page.nextCursor
+      if (seen.has(cursor)) break
+      seen.add(cursor)
+    } while (cursor)
+    if (!models.length) throw Error('Codex 没有返回可选模型')
+    const { config } = await this.request('config/read', { includeLayers: false }).catch(() => ({}))
+    const fallback = models.find((m) => m.isDefault) || models[0]
+    return {
+      models,
+      defaults: {
+        model: config?.model || fallback.id,
+        effort: config?.model_reasoning_effort || fallback.effort,
+      },
+    }
+  }
+
+  async connect(dirs, tuning = true) {
+    try {
+      await this.initialize(dirs.engineer)
       const auth = await this.request('account/read', { refreshToken: false })
       if (!auth.account && auth.requiresOpenaiAuth !== false)
         throw Error('Codex 尚未登录，请在终端运行 codex login 后重试。Windows 可使用 codex.cmd login。')
@@ -77,6 +131,7 @@ export class Codex {
           ephemeral: true,
         })
         this.threads[role] = data.thread.id
+        this.defaults[role] = { model: data.model, effort: data.reasoningEffort }
       }
     } catch (e) {
       this.close()
@@ -128,7 +183,10 @@ export class Codex {
       this.event({ type: 'plan', role, text: p.item.text })
     }
     if (method === 'turn/completed') {
-      if (this.turns[role] === p.turn.id) delete this.turns[role]
+      if (this.turns[role] === p.turn.id) {
+        delete this.turns[role]
+        delete this.running[role]
+      }
       this.event({ type: 'done', role, turn: p.turn })
     }
     if (method === 'item/agentMessage/delta') this.event({ type: 'delta', role, id: p.itemId, text: p.delta })
@@ -174,7 +232,7 @@ export class Codex {
   }
 
   // Serialize only RPC handshakes. A later user message steers an active turn immediately.
-  input(role, text, image, feedbackImages) {
+  input(role, text, image, feedbackImages, options) {
     const submit = async () => {
       const input = [{ type: 'text', text, text_elements: [] }]
       if (role === 'host' && image) input.push({ type: 'image', url: image })
@@ -190,11 +248,13 @@ export class Codex {
           if (this.turns[role] === turn) throw e
         }
       }
+      this.running[role] = options
       const reply = await this.request('turn/start', {
         threadId,
         input,
-        // Keep a new playtest iteration short. Steering leaves the active turn unchanged.
-        ...(role === 'host' || feedbackImages ? { effort: 'low' } : {}),
+        // turn/start overrides persist in the CLI. Reapply the chosen model and
+        // effort each time, including when a user restores the original defaults.
+        ...(options ?? (role === 'host' || feedbackImages ? { effort: 'low' } : {})),
       })
       if (reply.turn.status === 'inProgress') this.turns[role] = reply.turn.id
     }

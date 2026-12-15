@@ -41,6 +41,14 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(url)
   const button = (name) => page.getByRole('button', { name, exact: true })
+  const catalog = {
+    defaults: { model: 'base', effort: 'medium' },
+    models: [
+      { id: 'base', name: 'Base', effort: 'medium', efforts: ['low', 'medium', 'high'] },
+      { id: 'quick', name: 'Quick', effort: 'low', efforts: ['low', 'medium'] },
+    ],
+  }
+  await page.route('**/api/models?**', (r) => r.fulfill({ json: catalog }))
   const play = () => page.frames().find((f) => f.url().includes('/play/') && !f.url().includes('?still'))
   const ask = async (text) => {
     await page.locator('textarea').fill(text)
@@ -61,6 +69,41 @@ try {
   }
   await loaded()
   const orig = (await state()).history[0].sha
+  assert.equal(await page.locator('.build-open').count(), 0)
+  await button('选择解说员').click()
+  await button('阿尺 · 工程蓝图').click()
+  await page.getByLabel('工程推理强度').selectOption('high')
+  await page.getByLabel('工程模型').selectOption('quick')
+  assert.equal(await page.getByLabel('工程推理强度').inputValue(), '')
+  assert.equal(await page.getByLabel('工程推理强度').locator('option[value=high]').count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.host-picker').innerText(), '小满')
+  await button('选择解说员').click()
+  await button('火花 · 像素街机').click()
+  await button('仅保存设置').click()
+  await page.locator('.host-picker').getByText('火花').waitFor()
+  assert.equal((await state()).connected, false)
+  assert.equal((await state()).preferences.presenter, 'arcade')
+  const updates = []
+  const captureChoice = (route) => {
+    updates.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ok: true } })
+  }
+  await page.route('**/api/action', captureChoice)
+  await button('选择模型和推理强度').click()
+  await page.locator('.model-list').getByText('Quick').waitFor()
+  assert.equal(await button('解说 Codex').getAttribute('aria-pressed'), 'true')
+  await button('推理强度').click()
+  await page.locator('.model-list button').filter({ hasText: 'medium' }).click()
+  await page.locator('.model-pop').waitFor({ state: 'hidden' })
+  assert.equal(updates[0].preferences.host.effort, 'medium')
+  await page.unroute('**/api/action', captureChoice)
+  await button('转交工程').click()
+  await button('选择模型和推理强度').click()
+  assert.equal(await button('工程 Codex').getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('Escape')
+  await button('直接发给工程').click()
+  console.log('OK • presenter preview and save, role-specific models, supported efforts and shortcut menu')
   assert.equal(await page.locator('.curve,.thumb').count(), 0)
   await page.keyboard.press('Control+b')
   assert.equal(await page.locator('aside').isVisible(), false)
@@ -88,6 +131,7 @@ try {
   assert.equal((await state()).tuning.height, 3.2)
   await button('应用到工程').click()
   await page.waitForSelector('.message-body:has-text("已应用到工程")')
+  assert.equal(await page.locator('.build-open').count(), 0)
   await loaded()
   assert.equal((await state()).tuning.height, 4.4)
   console.log('OK • platform controls and preview before real commit')
@@ -128,6 +172,26 @@ try {
     })
   await loaded()
   await expectGame(() => prefs.doubleJump)
+  const invite = button('新版已就绪，前往试玩反馈')
+  await invite.waitFor()
+  assert.equal(await page.locator('.build-invite').count(), 1)
+  await button('回看').click()
+  await page.locator('.versions .thumb').nth(1).click()
+  await loaded()
+  await invite.click()
+  await button('开始试玩并录音').waitFor()
+  assert.equal(await page.locator('.record-status').count(), 0)
+  await expectGame(() => prefs.doubleJump)
+  await button('直播解说').click()
+  assert.equal(await invite.count(), 0)
+  await ask('帮我把跳跃高度调到 4.2 格')
+  await invite.waitFor({ timeout: 15000 })
+  await button('忽略这次试玩提醒').click()
+  await invite.waitFor({ state: 'detached' })
+  await ask('打开移动面板')
+  await page.locator('.panel [aria-label="允许二段跳"]').waitFor()
+  assert.equal(await invite.count(), 0)
+  console.log('OK • new builds invite a fresh playtest on the latest game without starting the microphone')
   await button('工程').click()
   await page.getByLabel('查看版本变更').selectOption(orig)
   await page
@@ -336,6 +400,7 @@ try {
   )
   // Drive a separate viewer with deterministically chunked SSE output. No paid model calls.
   const viewer = await browser.newPage({ viewport: { width: 1280, height: 768 } })
+  await viewer.route('**/api/models?**', (r) => r.fulfill({ json: catalog }))
   const viewerButton = (name) => viewer.getByRole('button', { name, exact: true })
   viewer.setDefaultTimeout(6000)
   viewer.on('pageerror', (e) => errors.push(e.message))
@@ -364,6 +429,8 @@ try {
     )
   await draw([], { connected: false })
   await viewer.locator('.mode').click()
+  await viewerButton('阿尺 · 工程蓝图').click()
+  await viewer.getByLabel('工程模型').selectOption('quick')
   await viewer.locator('.settings').getByRole('button', { name: '连接 Codex', exact: true }).click()
   await viewer.locator('.settings').waitFor({ state: 'hidden' })
   await draw([], { visualHost: { ...base.visualHost, phase: 'opening' }, busy: { host: true } })
@@ -372,6 +439,7 @@ try {
     calls.map((c) => c.type),
     ['connect'],
   )
+  assert.deepEqual(calls[0].preferences, { presenter: 'blueprint', engineer: { model: 'quick', effort: '' } })
   const frame = {
     id: 'test1',
     role: 'host',
@@ -607,7 +675,7 @@ try {
   await viewerButton('回看').click()
   await viewerButton('游戏版本').click()
   await viewerButton('下一页').click()
-  assert.equal(await viewer.locator('.versions .thumb').count(), 1)
+  assert.equal(await viewer.locator('.versions .thumb').count(), base.history.length - 6)
   await viewerButton('上一页').click()
   await viewer.locator('.versions .thumb').nth(1).click()
   await viewerButton('试玩反馈').click()
@@ -711,7 +779,18 @@ try {
   assert.ok(!('audio' in feedback[1]) && !('transcript' in feedback[1]))
   assert.equal(await viewerButton('迭代修改').count(), 0)
   console.log('OK • mic pulse and mute status, automatic transcription, one-click iteration with screenshots')
-  await viewerButton('返回试玩历史').click()
+  const completed = base.history[2]
+  await draw([], {
+    ...media,
+    history: [completed, ...base.history.filter((h) => h !== completed)],
+    playableBuild: completed.sha,
+  })
+  await viewerButton('试玩新版').click()
+  await viewerButton('开始试玩并录音').waitFor()
+  assert.equal(await viewer.locator('.record-status').count(), 0)
+  await viewer.locator('.vt-row').first().waitFor()
+  await draw([], nextBuild)
+  await viewer.locator('iframe[data-head="' + nextBuild.history[0].sha + '"]').waitFor()
   await viewerButton('开始试玩并录音').click()
   await badge.waitFor()
   await viewerButton('转录到这里').click()

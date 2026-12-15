@@ -68,6 +68,10 @@ function Workspace({ s, offline }) {
     fold(false)
     show('feedback')
   }
+  const previewBuild = () => {
+    if (!returnTo.current) select('game')
+    feedback()
+  }
   const onRecording = (status) => {
     setRecording(status)
     if (!status) {
@@ -253,6 +257,7 @@ function Workspace({ s, offline }) {
             heldVersion,
             recording,
             onRecording,
+            previewBuild,
             tryLatest: heldVersion && s.preview ? tryLatest : null,
           }}
         />

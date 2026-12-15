@@ -109,7 +109,7 @@ export default function Preview({
   const hidden = !isGame || !!stale
   const version = isGame && saved ? saved.sha : head
   const current = version === head && !historical && !(pinned && saved && s.trees[0].dirty)
-  const overlay = !stale && frame?.source && imageSource(frame.svg)
+  const overlay = !stale && frame?.source && imageSource(frame.svg, frame.presenter)
   const drawing = s.busy.host && (s.visualHost?.phase || 'progress')
   const back = () => select(null)
   const selected = pinned || (latest?.frame === frame ? latest : null)

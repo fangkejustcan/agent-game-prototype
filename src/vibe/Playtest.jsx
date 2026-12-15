@@ -34,6 +34,9 @@ export default function Playtest({
   tryLatest,
   recording,
   onRecording,
+  launch,
+  onStart,
+  newBuild,
 }) {
   const [session, choose] = useState(null)
   const [mic, toggleMic] = useState(true)
@@ -53,6 +56,17 @@ export default function Playtest({
     content = useRef(null),
     audioPlayer = useRef(null)
   const active = session?.status === 'recording'
+  // A version invitation opens a fresh setup. Existing recordings and notes
+  // stay in history. Never replace an active session or an in-flight save.
+  const opened = useRef(launch)
+  useEffect(() => {
+    if (opened.current === launch || busy || active) return
+    opened.current = launch
+    choose(null)
+    ask(false)
+    warn('')
+    setInspect(null)
+  }, [launch, busy, active])
   const refresh = async () =>
     setHistory(
       (await listSessions()).filter(
@@ -144,6 +158,7 @@ export default function Playtest({
         await engine.start(mic, onRecording)
         if (engine.abort.signal.aborted) return
         choose(next)
+        onStart()
         showReview(false)
         engine.game?.focus()
       } catch (e) {
@@ -650,6 +665,11 @@ export default function Playtest({
                   结束试玩
                 </button>
               </>
+            ) : newBuild && delivered ? (
+              <button className="vt-primary" disabled={!!busy} onClick={newBuild}>
+                <Play size={15} />
+                试玩新版
+              </button>
             ) : delivered ? (
               <div className="vt-delivered row" role="status">
                 <Check size={16} />

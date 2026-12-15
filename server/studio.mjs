@@ -13,6 +13,8 @@ import {
 } from './director.mjs'
 import { Codex } from './codex.mjs'
 import { validate, ranges, roles } from './project.mjs'
+import { defaultPreferences, presenterFor, resolveChoice } from '../src/cast.mjs'
+import { mergePreferences, validateModels } from './preferences.mjs'
 
 const toolFor = (text) =>
   /角色|模型|外观|围巾|颜色|大小|场景|天空|黄昏|夜晚/.test(text)
@@ -87,7 +89,9 @@ export function parseLocal(s, p) {
 }
 
 export class Studio {
-  constructor(project, publish, reference) {
+  constructor(project, publish, reference, store) {
+    this.store = store
+    this.preferences = store?.value || defaultPreferences()
     this.reference = reference
     this.reels = new Reels()
     this.sentFeedback = new Set()
@@ -170,6 +174,9 @@ export class Studio {
   state() {
     return {
       ...this.project.state(),
+      preferences: this.preferences,
+      defaults: this.client?.defaults,
+      playableBuild: this.playableBuild,
       connected: this.connected,
       reels: this.reels.list(),
       visualHost: {
@@ -193,7 +200,14 @@ export class Studio {
     this.logs = [{ id: randomUUID(), time, role, text, sha }, ...this.logs].slice(0, 100)
   }
   say(role, text, props = {}) {
-    const msg = { id: randomUUID(), role, text, time: Date.now(), ...props }
+    const msg = {
+      id: randomUUID(),
+      role,
+      text,
+      time: Date.now(),
+      ...(role === 'host' && { presenter: this.preferences.presenter }),
+      ...props,
+    }
     this.messages = [...this.messages, msg].slice(-100)
     return msg
   }
@@ -211,6 +225,28 @@ export class Studio {
     this.emit()
   }
 
+  async models(refresh = false) {
+    if (this.catalogRequest) return this.catalogRequest
+    if (!refresh && this.catalog && Date.now() - this.catalogAt < 300000) return this.catalog
+    const request = this.connected ? this.client.models() : Codex.inspectModels(this.project.dirs.engineer)
+    this.catalogRequest = request
+    try {
+      this.catalog = await request
+      this.catalogAt = Date.now()
+      return this.catalog
+    } finally {
+      this.catalogRequest = null
+    }
+  }
+
+  async configure(patch) {
+    const next = mergePreferences(this.preferences, patch)
+    if (roles.some((role) => patch[role]?.model || patch[role]?.effort))
+      validateModels(patch, await this.models(), this.client?.defaults)
+    await this.store?.save(next)
+    this.preferences = next
+  }
+
   async connect(Client = Codex) {
     if (this.client) throw Error('Codex 正在连接或已连接')
     const client = new Client((e) => {
@@ -219,6 +255,18 @@ export class Studio {
     this.client = client
     try {
       await client.connect(this.project.dirs, !!this.project.tuning)
+      const hasChoice = roles.some((role) => this.preferences[role].model || this.preferences[role].effort)
+      if (client.models && (!this.catalog || Date.now() - this.catalogAt > 300000)) {
+        try {
+          this.catalog = await client.models()
+          this.catalogAt = Date.now()
+        } catch (error) {
+          if (hasChoice) throw error
+          this.catalog = null
+        }
+      }
+      if (this.client !== client) throw Error('Codex 连接已中断')
+      if (hasChoice) validateModels(this.preferences, this.catalog, client.defaults)
       this.connected = true
       this.responded = {}
       this.lastSpoken = ''
@@ -238,7 +286,10 @@ export class Studio {
     } catch (e) {
       if (this.client === client) {
         if (this.connected) this.disconnect('开场导播启动失败，请重新连接 Codex')
-        else this.client = null
+        else {
+          this.client = null
+          client.close()
+        }
       }
       throw e
     }
@@ -267,6 +318,15 @@ export class Studio {
   async submit(role, text, kind = 'progress', reel, feedbackImages) {
     if (!this.connected) throw Error('Codex 未连接')
     const client = this.client
+    const options = resolveChoice(
+      this.preferences[role],
+      role,
+      this.catalog,
+      client.defaults?.[role],
+      kind === 'feedback',
+    )
+    const activeModel = client.turns?.[role] && client.running?.[role]?.model
+    const vision = this.catalog?.models.find((m) => m.id === (activeModel || options.model))?.images !== false
     let task
     if (role === 'host') {
       const media = mediaContext(this.project, text, kind)
@@ -288,7 +348,9 @@ export class Studio {
             recent[0]
         }
       }
+      const presenter = presenterFor(this.preferences.presenter)
       task = this.drawing = {
+        presenter: presenter.id,
         kind,
         started: Date.now(),
         ok: false,
@@ -296,13 +358,23 @@ export class Studio {
         ...media,
         reel,
       }
-      text = visualCue + '\n' + (reel ? reelBrief(reel.info) : media.directions) + '\n' + text
+      text = [
+        visualCue,
+        '本轮解说员是' + presenter.name + '。' + presenter.direction,
+        '原图、实机和过程优先。仅在需要图解或透明标注时使用上述画风。不要自我介绍。',
+        reel ? reelBrief(reel.info) : media.directions,
+        text,
+      ].join('\n')
     }
     this.busy[role] = true
     this.emit()
     try {
       let image
-      if (task?.reel) {
+      if (!vision) {
+        if (task || feedbackImages?.length)
+          text += '\n当前模型仅接收文字。参考截图只展示给观众，不推测图中细节。'
+        feedbackImages = undefined
+      } else if (task?.reel) {
         image = task.reel.guide
         if (!image) text += '\n本次没有参考图，只按已知事实讲解。'
       } else if (task?.source && this.reference) {
@@ -315,7 +387,7 @@ export class Studio {
             ' 在 960×540 下的参考。优先用透明圈注指出本轮重点，实机操作后画面可能变化。'
           : '\n本轮无参考截图。无法确认位置时只切镜头，不要猜测。'
       }
-      await client.input(role, text, image, feedbackImages)
+      await client.input(role, text, image, feedbackImages, options)
       if (this.client !== client && kind === 'feedback') throw Error('连接已中断，无法确认试玩反馈是否送达')
     } catch (e) {
       if (this.client !== client) {
@@ -604,7 +676,11 @@ export class Studio {
         }
         m = this.say(role, '', {
           streaming: true,
-          ...(role === 'host' && { camera: this.streamTask?.kind, requested: this.streamTask?.started }),
+          ...(role === 'host' && {
+            presenter: this.streamTask?.presenter || this.preferences.presenter,
+            camera: this.streamTask?.kind,
+            requested: this.streamTask?.started,
+          }),
         })
         this.streams.set(e.id, m)
       }
@@ -724,6 +800,7 @@ export class Studio {
           }
           this.emit()
           if (Object.keys(this.queued).length) await this.applyQueued()
+          if (changed && p.preview) this.playableBuild = p.history[0].sha
         })
       this.emit()
     }
@@ -889,6 +966,7 @@ export class Studio {
           await p.scan()
           const sha = p.history[0].sha
           if (changed) this.log('engineer', '完成 · ' + describe(patch), Date.now(), sha)
+          if (changed && p.preview) this.playableBuild = sha
           this.say(
             'engineer',
             changed ? '已更新 tuning.js，可以试玩了。' : '参数和当前工程一致。',
@@ -955,7 +1033,12 @@ export class Studio {
       if (this.inactive) throw Error('该项目已切换，请重试')
       const { type, role } = body
       switch (type) {
+        case 'configure':
+          await this.configure(body.preferences)
+          break
         case 'connect':
+          if (this.client) throw Error('Codex 正在连接或已连接')
+          if (body.preferences) await this.configure(body.preferences)
           await this.connect()
           break
         case 'disconnect':
@@ -995,6 +1078,7 @@ export class Studio {
         case 'commit': {
           if (!roles.includes(role)) throw Error('请选择工作树')
           if (this.busy.engineer) throw Error('工程正在编辑，暂时无法合并')
+          const head = this.project.history[0].sha
           if (type === 'commit')
             await this.project.commit(role, '保存' + (role === 'engineer' ? '工程' : '解说') + '的工作进度')
           else await this.project.merge(role)
@@ -1008,6 +1092,8 @@ export class Studio {
           this.log(role, note)
           this.say('system', note)
           if (Object.keys(this.queued).length) await this.applyQueued()
+          if (role === 'engineer' && this.project.preview && head !== this.project.history[0].sha)
+            this.playableBuild = this.project.history[0].sha
           break
         }
         default:

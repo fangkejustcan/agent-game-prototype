@@ -17,7 +17,7 @@ import './broadcast.css'
 
 function Thumbnail({ frame, s, detail = false }) {
   const [failed, fail] = useState('')
-  const ink = frame.source && imageSource(frame.svg)
+  const ink = frame.source && imageSource(frame.svg, frame.presenter)
   if (!frame.source) return <Storyboard frame={frame} compact={!detail} />
   const url =
     frame.source === 'reel' && s.reels?.some((r) => r.id === frame.reel)
@@ -57,12 +57,12 @@ function Thumbnail({ frame, s, detail = false }) {
 }
 
 export function Storyboard({ frame, compact = false }) {
-  const src = useMemo(() => imageSource(frame.svg), [frame.svg])
+  const src = useMemo(() => imageSource(frame.svg, frame.presenter), [frame.svg, frame.presenter])
   const [bad, fail] = useState('')
   if (src && bad !== src)
     return <img className="drawn" alt={frame.title} src={src} onError={() => fail(src)} />
   return (
-    <div className={'flowboard ' + (compact ? 'mini' : '')}>
+    <div className={'flowboard ' + (compact ? 'mini' : '')} data-presenter={frame.presenter}>
       {!compact && <h2>{frame.title}</h2>}
       <div className="flow">
         <div className="runner" />

@@ -8,6 +8,7 @@ import { Library, pickDirectory } from './folders.mjs'
 import { createReference } from './reference.mjs'
 import { gameRecorder } from './playtest.mjs'
 import { Studio } from './studio.mjs'
+import { preferenceStore } from './preferences.mjs'
 
 const dev = process.argv.includes('--dev')
 const port = Number(process.env.PORT || 5173)
@@ -25,7 +26,8 @@ function broadcast() {
   for (const res of clients) update(res)
 }
 
-function activate(next) {
+async function activate(next) {
+  const store = sessions.has(next.info.id) ? null : await preferenceStore(library.base, next.info.id)
   clearTimeout(timer)
   timer = null
   changedFiles.clear()
@@ -47,6 +49,7 @@ function activate(next) {
         if (studio === instance) broadcast()
       },
       reference,
+      store,
     )
     instance.init()
     sessions.set(next.info.id, instance)
@@ -108,7 +111,7 @@ async function switchProject(body) {
     const next = body.type === 'create' ? await library.create(body) : await library.open(body.path)
     if (Object.values(studio.busy).some(Boolean)) throw Error('当前任务尚未结束，请稍后再打开')
     await library.remember(next)
-    if (next.info.id !== project.info.id) activate(next)
+    if (next.info.id !== project.info.id) await activate(next)
     else {
       await project.scan()
       broadcast()
@@ -136,7 +139,7 @@ const vite = dev
     })
   : null
 if (!dev && !process.argv.includes('--built')) await build(config)
-activate(await library.start())
+await activate(await library.start())
 if (process.argv.includes('--restore-broadcast')) {
   const snapshot = JSON.parse(await readFile(path.join(library.base, 'broadcast.json'), 'utf8'))
   studio.restoreBroadcast(snapshot)
@@ -183,6 +186,10 @@ async function handle(req, res) {
       return
     }
     if (url.pathname === '/api/state') return send(currentState())
+    if (url.pathname === '/api/models' && req.method === 'GET') {
+      if (url.searchParams.get('project') !== project.info.id) throw Error('项目已切换，请重试')
+      return send(await studio.models(url.searchParams.get('refresh') === '1'))
+    }
     if (url.pathname === '/api/shot') {
       if (url.searchParams.get('project') !== project.info.id) return res.writeHead(404).end()
       const index = url.searchParams.get('index')

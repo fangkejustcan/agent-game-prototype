@@ -67,6 +67,30 @@
   border-color: var(--green);
   color: var(--green);
 }
+.flowboard[data-presenter='sketch'] {
+  font-family: KaiTi, STKaiti, cursive;
+  background: repeating-linear-gradient(#fff1d5 0 3.9cqw, #dfcfb4 4cqw);
+  color: #57372a;
+}
+.flowboard[data-presenter='sketch'] .flow-item b {
+  background: #fffaf0;
+  border-radius: 48% 58% 53% 60%;
+  border-color: #a75238;
+  color: #64392b;
+  transform: rotate(-6deg);
+}
+.flowboard[data-presenter='sketch'] .runner {
+  background: #e78a52;
+}
+.flowboard[data-presenter='arcade'] {
+  background: #281e41;
+}
+.flowboard[data-presenter='arcade'] .flow-item b {
+  background: #411e46;
+  border-radius: 0;
+  border-color: #fe90b9;
+  color: #7cf7db;
+}
 .flow-item span {
   font-size: 2cqw;
   line-height: 1.5;
