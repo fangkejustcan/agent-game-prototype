@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import {
   GitBranch,
+  Plus,
   PanelRightClose,
   PanelRightOpen,
   LoaderCircle,
@@ -53,6 +54,16 @@ export function Header({
         /
       </span>
       <Projects state={s} open={open} recording={recording} />
+      <button
+        className="new-project"
+        aria-label="新建项目"
+        title={recording ? '结束试玩后可新建项目' : '新建项目'}
+        disabled={!!recording || offline}
+        onClick={() => open('create')}
+      >
+        <Plus size={16} />
+        <span>新建项目</span>
+      </button>
       <div className="spacer" />
       {recording && (collapsed || section !== 'feedback') && (
         <button

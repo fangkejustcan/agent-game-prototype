@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { X } from 'lucide-react'
 import './style.css'
 import { Header, Settings, Instructions } from './ui'
-import { ProjectDialog } from './Projects'
+import { ProjectDialog, ProjectStart } from './Projects'
 import Preview from './Preview'
 import Engineering from './Engineering'
 import { Gallery } from './Broadcast.jsx'
@@ -38,9 +38,10 @@ function App() {
     return (
       <div className="splash">
         <img width="42" src="/logo.svg" alt="" />
-        DevCast<small>{offline ? '正在重新连接本地服务…' : '正在载入工作树…'}</small>
+        DevCast<small>{offline ? '正在重新连接本地服务…' : '正在打开工作台…'}</small>
       </div>
     )
+  if (!s.project) return <ProjectStart state={s} offline={offline} />
   return <Workspace key={s.project.id} s={s} offline={offline} />
 }
 

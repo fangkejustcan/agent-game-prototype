@@ -7,8 +7,51 @@ import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { keyOptions } from '../server/credentials.mjs'
 import { BrowserLogin } from '../server/login.mjs'
 import { Studio } from '../server/studio.mjs'
-import { Codex } from '../server/codex.mjs'
+import { Codex, sandboxConfig, verifySandbox } from '../server/codex.mjs'
 import { fixture } from './fixture.mjs'
+
+test('select the Windows sandbox per thread only on an unconfigured machine', async () => {
+  const ask = (status) => ({
+    request: async (method) => {
+      assert.equal(method, 'windowsSandbox/readiness')
+      return { status }
+    },
+  })
+  assert.deepEqual(await sandboxConfig(ask('notConfigured'), 'win32'), { 'windows.sandbox': 'unelevated' })
+  for (const state of ['ready', 'updateRequired'])
+    assert.equal(await sandboxConfig(ask(state), 'win32'), undefined)
+  assert.equal(await sandboxConfig(ask('notConfigured'), 'darwin'), undefined)
+  assert.equal(
+    await sandboxConfig(
+      {
+        request: async () => {
+          throw Error('older CLI')
+        },
+      },
+      'win32',
+    ),
+    undefined,
+  )
+  verifySandbox('engineer', { type: 'workspaceWrite' })
+  verifySandbox('host', { type: 'readOnly' })
+  assert.throws(() => verifySandbox('engineer', { type: 'dangerFullAccess' }), /写权限/)
+  assert.throws(() => verifySandbox('host', { type: 'workspaceWrite' }), /只读/)
+})
+test('a silent read-only downgrade closes the CLI before opening a host or running a turn', async () => {
+  const cli = new Codex(() => {})
+  cli.initialize = async () => {}
+  const calls = []
+  cli.request = async (method, params) => {
+    if (method === 'account/read') return { account: {} }
+    if (method === 'windowsSandbox/readiness') return { status: 'notConfigured' }
+    calls.push(method)
+    assert.equal(params.sandbox, 'workspace-write')
+    return { thread: { id: 'eng' }, sandbox: { type: 'readOnly' } }
+  }
+  await assert.rejects(cli.connect({ engineer: 'test', host: 'host' }), /写权限/)
+  assert.equal(cli.closed, true)
+  assert.deepEqual(calls, ['thread/start'])
+})
 
 test('API Key needs a trusted transport and optional Responses API root', () => {
   assert.equal(keyOptions(), undefined)
@@ -109,16 +152,22 @@ test('a rejected API key returns to the connection picker without publishing the
 // Optional integration test: only sends a dummy key to a loopback Responses fixture.
 test(
   'native Codex uses the configured model, sends a temporary key and creates both roles',
-  { skip: !process.env.DEVCAST_CODEX, timeout: 60000 },
+  { skip: !process.env.DEVCAST_CODEX, timeout: 120000 },
   async (t) => {
     const f = await fixture()
     const original = process.env.DEVCAST_HOME
+    const protocols = process.env.GIT_ALLOW_PROTOCOL
+    // A fresh CLI may try to fetch a plugin catalog. Keep the fixture offline
+    // and avoid a clone continuing in the temporary home during cleanup.
+    process.env.GIT_ALLOW_PROTOCOL = 'file'
     process.env.DEVCAST_HOME = f.dir
     const calls = []
+    let activeRole = 'engineer'
     const server = http.createServer(async (req, res) => {
       let raw = ''
       for await (const chunk of req) raw += chunk
-      calls.push({ path: req.url, auth: req.headers.authorization, model: JSON.parse(raw).model })
+      const payload = JSON.parse(raw)
+      calls.push({ path: req.url, auth: req.headers.authorization, model: payload.model })
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
       const event = (e) => res.write('event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n')
       const response = { id: 'resp_abc', object: 'response', status: 'in_progress', output: [] }
@@ -128,6 +177,33 @@ test(
         role: 'assistant',
         status: 'completed',
         content: [{ type: 'output_text', text: 'OK', annotations: [] }],
+      }
+      const shell =
+        process.platform === 'win32'
+          ? "Set-Content -LiteralPath './index.html' -Value 'playable' -Encoding utf8"
+          : 'printf playable > index.html'
+      if (calls.length % 2 === 1) {
+        const action = {
+          id: 'fc_' + activeRole,
+          type: 'function_call',
+          name: 'exec_command',
+          call_id: 'write_' + activeRole,
+          arguments: JSON.stringify({ cmd: shell }),
+          status: 'completed',
+        }
+        event({ type: 'response.created', response })
+        event({
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: { ...action, status: 'in_progress' },
+        })
+        event({ type: 'response.output_item.done', output_index: 0, item: action })
+        event({
+          type: 'response.completed',
+          response: { ...response, status: 'completed', output: [action] },
+        })
+        res.end()
+        return
       }
       event({ type: 'response.created', response })
       event({
@@ -142,15 +218,15 @@ test(
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     let complete
-    const done = new Promise((resolve) => {
-      complete = resolve
-    })
+
     const cli = new Codex((e) => {
       if (e.type === 'done') complete(e.turn)
     })
     t.after(async () => {
       cli.close()
       server.close()
+      if (protocols === undefined) delete process.env.GIT_ALLOW_PROTOCOL
+      else process.env.GIT_ALLOW_PROTOCOL = protocols
       if (original === undefined) delete process.env.DEVCAST_HOME
       else process.env.DEVCAST_HOME = original
       await f.clean()
@@ -164,8 +240,18 @@ test(
     assert.doesNotMatch(await readFile(path.join(home, 'config.toml'), 'utf8'), /mock-secret/)
     assert.ok(!(await readdir(home)).includes('auth.json'))
     assert.equal((await cli.models()).defaults.model, 'test-model')
-    await cli.input('host', 'ping')
-    assert.equal((await done).status, 'completed')
-    assert.deepEqual(calls, [{ path: '/v1/responses', auth: 'Bearer mock-secret', model: 'test-model' }])
+    for (const role of ['engineer', 'host']) {
+      activeRole = role
+      const done = new Promise((resolve) => {
+        complete = resolve
+      })
+      await cli.input(role, 'Test project write access')
+      assert.equal((await done).status, 'completed')
+    }
+    assert.equal((await readFile(path.join(dirs.engineer, 'index.html'), 'utf8')).trim(), 'playable')
+    assert.deepEqual(await readdir(dirs.host), [])
+    assert.equal(calls.length, 4)
+    for (const call of calls)
+      assert.deepEqual(call, { path: '/v1/responses', auth: 'Bearer mock-secret', model: 'test-model' })
   },
 )

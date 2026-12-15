@@ -19,7 +19,8 @@ static class Launcher {
     static IntPtr job;
     static Process server, voice;
     static NotifyIcon tray;
-    static bool background;
+    static bool background, normalExit;
+    static Updates updates;
 
     // Closing the launcher also tears down its CLI, reference browser and voice workers.
     [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr security, string name);
@@ -98,6 +99,8 @@ static class Launcher {
         using (tray = new NotifyIcon()) {
             var menu = new ContextMenu();
             var open = menu.MenuItems.Add("打开 DevCast", delegate { Open(); });
+            try { updates = new Updates(Home, menu, tray); }
+            catch (Exception) { /* A read-only update cache must not block local work. */ }
             menu.MenuItems.Add("退出 DevCast", delegate { Application.Exit(); });
             tray.ContextMenu = menu;
             tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -132,6 +135,7 @@ static class Launcher {
                     tray.DoubleClick += delegate { Open(); };
                     if (!background) Open();
                 }
+                if (updates != null) updates.Tick();
                 if (reopen.WaitOne(0)) Open();
                 if (!warned && voice.HasExited) {
                     warned = true;
@@ -140,6 +144,7 @@ static class Launcher {
             };
             timer.Start();
             Application.Run();
+            normalExit = ready && !server.HasExited;
             timer.Dispose();
         }
     }
@@ -152,6 +157,14 @@ static class Launcher {
     [STAThread]
     static void Main(string[] args) {
         Application.EnableVisualStyles();
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        // A user can reopen the shortcut while a silent update is extracting.
+        for (int i = 0; i < 600; i++) {
+            Mutex installing;
+            if (!Mutex.TryOpenExisting(@"Local\DevCastInstalling", out installing)) break;
+            installing.Dispose();
+            Thread.Sleep(500);
+        }
         bool first;
         background = Array.IndexOf(args, "--background") >= 0;
         using (var mutex = new Mutex(true, Name, out first))
@@ -163,5 +176,7 @@ static class Launcher {
             catch (Exception e) { Report("启动失败，请重新安装 DevCast。\n" + e.Message); }
             finally { if (job != IntPtr.Zero) CloseHandle(job); }
         }
+        // Release the single-instance mutex and running workers before NSIS checks them.
+        if (normalExit && updates != null) updates.OnExit();
     }
 }

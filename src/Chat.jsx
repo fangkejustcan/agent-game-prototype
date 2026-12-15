@@ -12,7 +12,8 @@ import {
   CornerDownRight,
   ArrowDown,
   CodeXml,
-  Headphones,
+  Volume2,
+  VolumeX,
   GitCommitHorizontal,
   Gamepad2,
 } from 'lucide-react'
@@ -498,7 +499,7 @@ export default function Chat({
             aria-pressed={speaking}
             onClick={narration}
           >
-            <Headphones />
+            {speaking ? <Volume2 /> : <VolumeX />}
           </IconButton>
         )}
       </div>

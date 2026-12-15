@@ -7,9 +7,12 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { unzipSync } from 'fflate'
 import path from 'node:path'
 import { createReference } from '../server/reference.mjs'
+import { Project } from '../server/project.mjs'
 import { fixture } from './fixture.mjs'
 
 const f = await fixture()
+// Simulate a 0.2 installation with existing playable history.
+await new Project(f.dir).init()
 const port = 19000 + Math.floor(Math.random() * 9000)
 const url = 'http://127.0.0.1:' + port
 const server = spawn(process.execPath, ['server/index.mjs', '--dev'], {
@@ -39,7 +42,7 @@ try {
   page.setDefaultTimeout(9000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url)
+  await page.goto(url, { timeout: 30000 })
   const button = (name) => page.getByRole('button', { name, exact: true })
   const catalog = {
     defaults: { model: 'base', effort: 'medium' },
@@ -67,7 +70,25 @@ try {
     await page.waitForFunction(() => !document.querySelector('.loading'))
     await expectGame(() => typeof player !== 'undefined')
   }
+  await page.getByRole('heading', { name: '新建项目' }).waitFor()
+  assert.equal((await state()).project, null)
+  assert.equal(await page.locator('iframe').count(), 0)
+  assert.equal(await button('创建并打开').isDisabled(), true)
+  await page.locator('.start-recent').getByText('Skybound', { exact: true }).click()
   await loaded()
+  assert.equal(await page.locator('.topbar .new-project').isVisible(), true)
+  // Headless browsers may have no working voices. Exercise the toggle without playing audio.
+  await page.evaluate(() => {
+    window.speechSynthesis.speak = () => {}
+  })
+  await button('开启语音解说').locator('.lucide-volume-x').waitFor()
+  await button('开启语音解说').click()
+  await button('关闭语音解说').locator('.lucide-volume2').waitFor()
+  await button('关闭语音解说').click()
+  assert.equal(await button('开启语音解说').getAttribute('aria-pressed'), 'false')
+  console.log(
+    'OK • no project opened automatically, previous work accessible, sound status and new-project shortcut',
+  )
   const orig = (await state()).history[0].sha
   assert.equal(await page.locator('.build-open').count(), 0)
   await button('选择解说员').click()
@@ -260,7 +281,6 @@ try {
   }
   await page.locator('#message').fill('')
   await page.setViewportSize({ width: 1366, height: 808 })
-  await page.locator('.project-btn').click()
   await button('新建项目').click()
   await page.getByLabel('项目名称').fill('新游戏 01')
   await page.getByLabel('保存位置').fill(f.dir)

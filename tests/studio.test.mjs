@@ -240,6 +240,15 @@ test('playable commits, local requests, user priority, and merge conflict recove
   assert.ok(p.trees.every((tree) => !tree.dirty && tree.ahead === 1))
 })
 
+test('starting with no projects creates no sample files or worktrees', async (t) => {
+  const f = await fixture()
+  t.after(() => f.clean())
+  const library = new Library(f.dir)
+  assert.equal(await library.start(), null)
+  assert.deepEqual(await readdir(f.dir), [])
+  assert.deepEqual(library.state().recent, [])
+})
+
 test('new local projects use their own paths, reject collisions and restore after restarting', async (t) => {
   const f = await fixture()
   t.after(() => f.clean())
@@ -262,7 +271,11 @@ test('new local projects use their own paths, reject collisions and restore afte
   assert.equal(other.history.length, 1)
   await other.tune({ speed: 200 }, '测试')
   await library.remember(other)
-  const resumed = await new Library(store).start()
+  const reopened = new Library(store)
+  assert.equal(await reopened.start(), null)
+  assert.equal(reopened.state().recent[0].id, other.info.id)
+  assert.ok(!reopened.state().recent.some((p) => p.id === 'default'))
+  const resumed = await new Library(store).start({ resume: true })
   assert.equal(resumed.tuning.speed, 200)
   assert.equal(resumed.info.id, other.info.id)
   assert.equal((await library.open(blank.info.path)).preview, false)

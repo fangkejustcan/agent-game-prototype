@@ -99,36 +99,31 @@ export class Library {
     this.base = path.resolve(base)
     this.index = path.join(this.base, 'library.json')
     this.default = { id: 'default', path: this.base, name: 'Skybound', kind: 'legacy' }
-    this.recent = [this.default]
+    this.recent = []
     this.parent = home
   }
 
-  async start() {
+  async start({ resume = false } = {}) {
     await mkdir(this.base, { recursive: true })
     if (await exists(this.index)) {
       const data = JSON.parse(await readFile(this.index, 'utf8'))
       this.recent = data.recent.filter((rec) =>
         rec.id === 'default' ? normalize(rec.path) === normalize(this.base) : rec.id === idFor(rec.path),
       )
-      if (!this.recent.some((r) => r.id === 'default')) this.recent.push(this.default)
       this.parent = data.parent || home
     }
-    const last = this.recent[0]
-    if (last.id !== 'default') {
-      try {
-        return await this.open(last.path)
-      } catch (e) {
-        console.warn('上次的项目不可用，返回示例工程。', e.message)
-      }
-    }
-    const p = new Project(this.base, this.default)
-    await p.init()
-    return p
+    // An existing sample may contain real work from an older install. Keep it
+    // reachable without seeding a repository or opening a project on startup.
+    const legacy = await exists(path.join(this.base, 'engineer', '.git'))
+    if (!legacy) this.recent = this.recent.filter((p) => p.id !== 'default')
+    else if (!this.recent.some((p) => p.id === 'default')) this.recent.push(this.default)
+    if (!resume || !this.recent.length) return null
+    return this.open(this.recent[0].path)
   }
 
   state() {
     return {
-      recent: [...this.recent.filter((p) => p.id !== 'default').slice(0, 11), this.default],
+      recent: this.recent.slice(0, 12),
       parent: this.parent,
       separator: path.sep,
     }

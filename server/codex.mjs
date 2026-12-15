@@ -31,6 +31,22 @@ export async function threadInstructions(role, tuning) {
   return brief + '\n' + (await loadHostSkill())
 }
 
+// On a clean Windows profile Codex silently downgrades workspace-write to
+// read-only until a sandbox backend is selected. Scope the default to these
+// threads so both account and temporary API-key sessions work without UAC.
+export async function sandboxConfig(client, platform = process.platform) {
+  if (platform !== 'win32') return
+  const readiness = await client.request('windowsSandbox/readiness', {}).catch(() => null)
+  if (readiness?.status === 'notConfigured') return { 'windows.sandbox': 'unelevated' }
+}
+
+export function verifySandbox(role, sandbox) {
+  if (role === 'engineer' && sandbox?.type !== 'workspaceWrite')
+    throw Error('工程 Codex 未获得项目写权限。请检查 Codex 沙盒设置和项目文件夹权限，再重新连接。')
+  if (role === 'host' && sandbox?.type !== 'readOnly')
+    throw Error('解说 Codex 未能以只读模式启动，请检查 Codex 沙盒设置。')
+}
+
 // JSON-RPC over the CLI stdio transport. Only public messages and edits reach the studio.
 export class Codex {
   constructor(event) {
@@ -82,7 +98,7 @@ export class Codex {
     child.stdin.on('error', () => {})
     child.once('error', () => this.lost('无法运行 Codex CLI，请检查安装及 PATH'))
     child.once('exit', () => this.lost('Codex CLI 已退出'))
-    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.2.0' } })
+    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.3.0' } })
     this.send({ method: 'initialized', params: {} })
     if (credentials) {
       const { config } = await this.request('config/read', { includeLayers: false })
@@ -153,15 +169,18 @@ export class Codex {
       const auth = await this.request('account/read', { refreshToken: false })
       if (!auth.account && auth.requiresOpenaiAuth !== false)
         throw Error('请先点击「登录 ChatGPT」完成授权，或切换到 API Key。')
+      const config = await sandboxConfig(this)
       for (const role of ['engineer', 'host']) {
         const data = await this.request('thread/start', {
           cwd: dirs[role],
+          config,
           ...(this.customModel && { model: this.customModel }),
           developerInstructions: await threadInstructions(role, tuning),
           approvalPolicy: 'never',
           sandbox: role === 'engineer' ? 'workspace-write' : 'read-only',
           ephemeral: true,
         })
+        verifySandbox(role, data.sandbox)
         this.threads[role] = data.thread.id
         this.defaults[role] = { model: data.model, effort: data.reasoningEffort }
       }
@@ -337,5 +356,8 @@ export class Codex {
     }
     this.pending.clear()
     this.child?.kill()
+    // Sandbox helpers may keep a duplicate pipe open after the CLI exits.
+    this.child?.stdout.destroy()
+    this.child?.stderr.destroy()
   }
 }

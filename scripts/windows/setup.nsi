@@ -19,7 +19,7 @@ VIAddVersionKey "LegalCopyright" "DevCast contributors"
 !define MUI_UNICON "${WORK}\DevCast.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "安装 DevCast"
-!define MUI_WELCOMEPAGE_TEXT "本地游戏开发、实时解说与试玩反馈。$\r$\n$\r$\n将为当前用户安装工作台、Codex CLI、Git、Node.js 和离线语音转录组件。无需管理员权限，不改变系统 PATH。$\r$\n$\r$\n安装后可直接试玩，或在工作台中登录 ChatGPT、填写 API Key。"
+!define MUI_WELCOMEPAGE_TEXT "本地游戏开发、实时解说与试玩反馈。$\r$\n$\r$\n将为当前用户安装工作台、Codex CLI、Git、Node.js 和离线语音转录组件。无需管理员权限，不改变系统 PATH。$\r$\n$\r$\n安装后可新建或打开项目，在工作台中登录 ChatGPT 或填写 API Key。默认后台下载更新，退出工作台时安装，托盘菜单中可关闭。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -51,17 +51,55 @@ Function un.onInit
 FunctionEnd
 
 Section "DevCast"
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\DevCastInstalling") p.r0 ?e'
+  Pop $1
+  StrCmp $0 0 abortInstall
+  StrCmp $1 183 abortInstall
   !insertmacro Guard
   IfFileExists "$INSTDIR\DevCast.exe" install
   IfFileExists "$INSTDIR\*.*" 0 install
   MessageBox MB_ICONEXCLAMATION|MB_OK "请选择空的安装文件夹。" /SD IDOK
   Abort
   install:
+  ; Extract before replacing any installed file. Keep the old tree available
+  ; to roll back a locked launcher or directory rename.
+  ClearErrors
   SetOutPath "$INSTDIR"
+  GetTempFileName $R0 "$INSTDIR"
+  IfErrors abortInstall
+  Delete "$R0"
+  SetOutPath "$R0\new"
   File "${WORK}\DevCast.exe"
-  SetOutPath "$INSTDIR\app"
+  SetOutPath "$R0\new\app"
   File /r "${WORK}\app\*.*"
   SetOutPath "$INSTDIR"
+  CreateDirectory "$R0\old"
+  IfErrors abortInstall
+  !insertmacro Guard
+  ClearErrors
+  IfFileExists "$INSTDIR\DevCast.exe" 0 activate
+  Rename "$INSTDIR\DevCast.exe" "$R0\old\DevCast.exe"
+  IfErrors abortInstall
+  Rename "$INSTDIR\app" "$R0\old\app"
+  IfErrors restoreLauncher
+  activate:
+  Rename "$R0\new\app" "$INSTDIR\app"
+  IfErrors restoreApp
+  Rename "$R0\new\DevCast.exe" "$INSTDIR\DevCast.exe"
+  IfErrors rollback
+  RMDir "$R0\new"
+  IfFileExists "$R0\old\DevCast.exe" 0 cleaned
+  ; Vite changes the entry hashes in each release. Limit cleanup to the
+  ; previous installation's generated assets and leave unknown files intact.
+  Delete "$R0\old\app\dist\assets\index-????????.js"
+  Delete "$R0\old\app\dist\assets\index-????????.css"
+  !define TREE "$R0\old"
+  !include "${WORK}\uninstall.nsh"
+  !undef TREE
+  Delete "$R0\old\DevCast.exe"
+  cleaned:
+  RMDir "$R0\old"
+  RMDir "$R0"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortCut "$SMPROGRAMS\DevCast.lnk" "$INSTDIR\DevCast.exe"
   CreateShortCut "$DESKTOP\DevCast.lnk" "$INSTDIR\DevCast.exe"
@@ -72,12 +110,24 @@ Section "DevCast"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  Goto done
+  rollback:
+  Rename "$INSTDIR\app" "$R0\new\app"
+  restoreApp:
+  Rename "$R0\old\app" "$INSTDIR\app"
+  restoreLauncher:
+  Rename "$R0\old\DevCast.exe" "$INSTDIR\DevCast.exe"
+  abortInstall:
+  SetErrorLevel 2
+  Abort
+  done:
 SectionEnd
 
 Section "Uninstall"
   Delete "$DESKTOP\DevCast.lnk"
   Delete "$SMPROGRAMS\DevCast.lnk"
   DeleteRegKey HKCU "${UNINSTALL}"
+  !define TREE "$INSTDIR"
   !include "${WORK}\uninstall.nsh"
   Delete "$INSTDIR\DevCast.exe"
   Delete "$INSTDIR\Uninstall.exe"

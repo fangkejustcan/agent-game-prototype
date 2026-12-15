@@ -207,6 +207,10 @@ run(path.join(work, 'package/win/x64/7za.exe'), ['x', nsis, '-o' + path.join(wor
 const ico = path.join(work, 'DevCast.ico')
 writeFileSync(ico, icon())
 const csc = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+writeFileSync(
+  path.join(work, 'Version.cs'),
+  '[assembly: System.Reflection.AssemblyVersion("' + version + '.0")]',
+)
 run(csc, [
   '/nologo',
   '/codepage:65001',
@@ -216,6 +220,10 @@ run(csc, [
   '/out:' + path.join(work, 'DevCast.exe'),
   '/reference:System.Windows.Forms.dll',
   '/reference:System.Drawing.dll',
+  '/resource:' + path.join(here, 'updates.pub') + ',updates.pub',
+  path.join(work, 'Version.cs'),
+  path.join(here, 'Updates.cs'),
+  path.join(here, 'UpdatePackage.cs'),
   path.join(here, 'Launcher.cs'),
 ])
 const deletes = []
@@ -223,9 +231,9 @@ function manifest(dir) {
   for (const file of readdirSync(dir, { withFileTypes: true })) {
     const dest = path.join(dir, file.name)
     if (file.isDirectory()) manifest(dest)
-    else deletes.push('Delete "$INSTDIR\\' + path.relative(work, dest).replaceAll('$', '$$$$') + '"')
+    else deletes.push('Delete "${TREE}\\' + path.relative(work, dest).replaceAll('$', '$$$$') + '"')
   }
-  deletes.push('RMDir "$INSTDIR\\' + path.relative(work, dir) + '"')
+  deletes.push('RMDir "${TREE}\\' + path.relative(work, dir) + '"')
 }
 manifest(app)
 writeFileSync(path.join(work, 'uninstall.nsh'), '\ufeff' + deletes.join('\r\n') + '\r\n')

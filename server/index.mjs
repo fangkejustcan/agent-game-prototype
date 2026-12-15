@@ -21,7 +21,7 @@ let project, studio
 let watchers = [],
   timer
 const changedFiles = new Set()
-const currentState = () => ({ ...studio.state(), library: library.state() })
+const currentState = () => ({ project: null, messages: [], ...studio?.state(), library: library.state() })
 const update = (res) => res.write('data: ' + JSON.stringify(currentState()) + '\n\n')
 function broadcast() {
   for (const res of clients) update(res)
@@ -103,22 +103,32 @@ async function activate(next) {
   broadcast()
 }
 
+let opening = false
 async function switchProject(body) {
   const origin = studio
-  return origin.lock(async () => {
+  const change = async () => {
     if (studio !== origin) throw Error('当前项目已切换，请重试')
-    if (Object.values(studio.busy).some(Boolean) || Object.keys(studio.queued).length)
+    if (origin && (Object.values(origin.busy).some(Boolean) || Object.keys(origin.queued).length))
       throw Error('请等待当前任务和参数保存完成，或先停止任务')
     const next = body.type === 'create' ? await library.create(body) : await library.open(body.path)
-    if (Object.values(studio.busy).some(Boolean)) throw Error('当前任务尚未结束，请稍后再打开')
+    if (origin && Object.values(origin.busy).some(Boolean)) throw Error('当前任务尚未结束，请稍后再打开')
     await library.remember(next)
-    if (next.info.id !== project.info.id) await activate(next)
+    if (next.info.id !== project?.info.id) await activate(next)
     else {
       await project.scan()
       broadcast()
     }
     return next.info
-  })
+  }
+  if (origin) return origin.lock(change)
+  // The first project has no Studio lock yet. Only one tab may create/open it.
+  if (opening) throw Error('正在打开项目，请稍候')
+  opening = true
+  try {
+    return await change()
+  } finally {
+    opening = false
+  }
 }
 const server = http.createServer((req, res) =>
   handle(req, res).catch((error) => {
@@ -142,8 +152,10 @@ const vite = dev
     })
   : null
 if (!dev && !process.argv.includes('--built')) await build(config)
-await activate(await library.start())
-if (process.argv.includes('--restore-broadcast')) {
+const restore = process.argv.includes('--restore-broadcast')
+const initial = await library.start({ resume: restore })
+if (initial) await activate(initial)
+if (restore && studio) {
   const snapshot = JSON.parse(await readFile(path.join(library.base, 'broadcast.json'), 'utf8'))
   studio.restoreBroadcast(snapshot)
 }
@@ -189,6 +201,7 @@ async function handle(req, res) {
       return
     }
     if (url.pathname === '/api/state') return send(currentState())
+    if (!project && url.pathname !== '/api/projects') throw Error('请先新建或打开项目')
     if (url.pathname === '/api/models' && req.method === 'GET') {
       if (url.searchParams.get('project') !== project.info.id) throw Error('项目已切换，请重试')
       return send(await studio.models(url.searchParams.get('refresh') === '1'))
@@ -237,7 +250,7 @@ async function handle(req, res) {
           throw Error('请先断开当前会话，再登录。')
         return send(await login.start(root))
       }
-      if (body.projectId !== project.info.id) throw Error('项目已切换，请刷新后重试')
+      if (body.projectId !== (project?.info.id ?? null)) throw Error('项目已切换，请刷新后重试')
       if (feedback !== (body.type === 'playtest')) throw Error('请求类型不匹配')
       if (url.pathname === '/api/projects') {
         if (body.type === 'pick') return send({ path: await pickDirectory(body.start, body.create) })
@@ -251,7 +264,7 @@ async function handle(req, res) {
   }
   if (url.pathname.startsWith('/play/')) {
     const [, , id, ref, ...parts] = url.pathname.split('/')
-    if (id !== project.info.id) return res.writeHead(404).end()
+    if (!project || id !== project.info.id) return res.writeHead(404).end()
     const file = decodeURIComponent(parts.join('/'))
     try {
       const content = await project.content(ref, file)
@@ -311,6 +324,6 @@ server.listen(port, '127.0.0.1', () => console.log('DevCast   http://127.0.0.1:'
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () => {
     login.close()
-    studio.client?.close()
+    studio?.client?.close()
     process.exit(0)
   })

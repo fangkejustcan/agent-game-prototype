@@ -2,7 +2,7 @@
   "name": "devcast-studio",
   "private": true,
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "engines": {
     "node": ">=18.16"
   },
@@ -12,6 +12,8 @@
     "dev": "node server/index.mjs --dev",
     "build": "vite build",
     "package:win": "node scripts/windows/build.mjs",
+    "sign:win": "node scripts/windows/sign.mjs",
+    "test:updates": "node tests/windows-updates.mjs",
     "test": "node --test tests/studio.test.mjs tests/visual.test.mjs tests/playtest.test.mjs tests/login.test.mjs",
     "test:browser": "node tests/browser.mjs"
   },

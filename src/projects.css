@@ -1,3 +1,117 @@
+.topbar .new-project {
+  flex: none;
+  border: 1px solid #b8ec7955;
+  border-radius: 7px;
+  background: var(--tint);
+  color: var(--green);
+  height: 31px;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 4px;
+  padding: 0 10px;
+}
+.topbar .new-project:hover:not(:disabled) {
+  color: #132307;
+  background: var(--green);
+}
+@media (max-width: 600px) {
+  .topbar .new-project {
+    width: 30px;
+    padding: 0;
+  }
+  .new-project span {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .topbar:has(.new-project) .brand {
+    display: none;
+  }
+  .topbar .new-project:disabled {
+    display: none;
+  }
+}
+.project-start {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.project-start .topbar {
+  flex: none;
+}
+.project-start .topbar .outline {
+  width: auto;
+}
+.project-start .outline {
+  font-size: 13px;
+  height: 33px;
+}
+.start-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(26px, 9vh, 104px) 20px 48px;
+}
+.start-panel {
+  max-width: 470px;
+  margin: 0 auto;
+}
+.start-panel h1 {
+  font-size: 26px;
+  letter-spacing: -0.5px;
+  margin-bottom: 26px;
+}
+.start-panel input,
+.start-panel .template-choice button {
+  background: var(--surface);
+}
+.start-panel .project-dialog footer .primary {
+  width: 100%;
+  height: 41px;
+}
+.start-panel .primary svg {
+  width: 16px;
+}
+.start-panel .error {
+  margin: 12px 0;
+  color: #ffaba9;
+  overflow-wrap: anywhere;
+}
+.start-recent {
+  margin-top: 32px;
+}
+.start-recent h2 {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.start-recent button {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.start-recent button:hover {
+  color: var(--green);
+}
+.start-recent strong {
+  font-size: 14px;
+  font-weight: 500;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.start-recent small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  color: var(--muted);
+  font-size: 12px;
+}
 .project-switch {
   position: relative;
   display: flex;
