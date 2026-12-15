@@ -29,7 +29,8 @@ export function Connection({ projectId, catalog, credentials, change, busy, wait
   const authorize = async () => {
     report('')
     wait(true)
-    const popup = window.open('about:blank', '_blank')
+    const desktop = window.chrome?.webview
+    const popup = desktop ? null : window.open('about:blank', '_blank')
     if (popup) popup.opener = null
     const current = { popup }
     attempt.current = current
@@ -38,7 +39,8 @@ export function Connection({ projectId, catalog, credentials, change, busy, wait
       current.ticket = ticket
       if (current !== attempt.current) return login({ type: 'cancel', ticket }).catch(() => {})
       show(url)
-      if (popup && !popup.closed) popup.location.replace(url)
+      if (desktop) desktop.postMessage(url)
+      else if (popup && !popup.closed) popup.location.replace(url)
       while (current === attempt.current) {
         await new Promise((resolve) => setTimeout(resolve, 1000))
         if (current !== attempt.current) return

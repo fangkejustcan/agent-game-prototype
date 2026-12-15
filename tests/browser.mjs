@@ -15,7 +15,10 @@ const f = await fixture()
 await new Project(f.dir).init()
 const port = 19000 + Math.floor(Math.random() * 9000)
 const url = 'http://127.0.0.1:' + port
-const server = spawn(process.execPath, ['server/index.mjs', '--dev'], {
+// The Windows release can also exercise its staged server + production UI.
+const staged = process.env.DEVCAST_TEST_APP
+const server = spawn(process.execPath, ['server/index.mjs', staged ? '--built' : '--dev'], {
+  cwd: staged || process.cwd(),
   windowsHide: true,
   stdio: 'inherit',
   env: { ...process.env, DEVCAST_HOME: f.dir, PORT: String(port) },
@@ -42,7 +45,7 @@ try {
   page.setDefaultTimeout(9000)
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
-  await page.goto(url, { timeout: 30000 })
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 })
   const button = (name) => page.getByRole('button', { name, exact: true })
   const catalog = {
     defaults: { model: 'base', effort: 'medium' },
@@ -257,6 +260,31 @@ try {
   assert.equal(await secret.inputValue(), '')
   await page.keyboard.press('Escape')
   console.log('OK • browser login, API key fallback and clearing key on switch')
+  // Exercise the desktop handoff without launching the user's browser.
+  await page.evaluate(() => {
+    window.desktopMessages = []
+    window.chrome.webview = { postMessage: (message) => window.desktopMessages.push(message) }
+  })
+  await button('连接 Codex').click()
+  const desktopLogin = 'https://auth.openai.com/oauth/authorize?state=fixture'
+  await page.route('**/api/login', (route) =>
+    route.fulfill({
+      json:
+        route.request().postDataJSON().type === 'start'
+          ? { ticket: 'fixture', url: desktopLogin }
+          : { ready: true },
+    }),
+  )
+  const oldPages = page.context().pages().length
+  await button('登录 ChatGPT').click()
+  await page.getByText('已授权，可以连接').waitFor()
+  assert.equal(page.context().pages().length, oldPages)
+  assert.deepEqual(await page.evaluate(() => window.desktopMessages), [desktopLogin])
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    delete window.chrome.webview
+  })
+  console.log('OK • WebView2 passes the authorization link to the desktop host without a popup')
   await page.setViewportSize({ width: 390, height: 844 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.ok(await page.locator('.entry').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight))

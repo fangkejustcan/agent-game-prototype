@@ -165,8 +165,17 @@ export class Project {
     const dir = this.dirs.engineer
     if (create) {
       await this.git('engineer', 'init', '-b', 'engineer')
-      if (this.info.kind === 'skybound')
-        await cp(path.join(root, 'game'), dir, { recursive: true, errorOnExist: true, force: false })
+      if (this.info.kind === 'skybound') {
+        // Git already owns the destination directory. Copy only its new children
+        // so Node versions that reject an existing cp target still protect files.
+        const template = path.join(root, 'game')
+        for (const name of await readdir(template))
+          await cp(path.join(template, name), path.join(dir, name), {
+            recursive: true,
+            errorOnExist: true,
+            force: false,
+          })
+      }
     } else {
       // Keep snapshots outside the selected folder. Its own index and branch stay untouched.
       await run(git, ['init', '--bare', '-b', 'engineer', this.store], { windowsHide: true })

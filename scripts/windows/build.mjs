@@ -82,6 +82,32 @@ for (const name of [
 cp(path.join(here, 'ThirdParty.txt'), path.join(app, 'licenses', 'ThirdParty.txt'))
 cp('src/vibe/LICENSE', path.join(app, 'licenses', 'playtest.txt'))
 
+// Load the SDK from the staged application so an upgrade can replace the
+// launcher and all its runtime dependencies as a unit.
+const webview = path.join(runtime, 'webview2')
+const sdk = path.join(work, 'sdk')
+unpack(
+  fetchFile(
+    'webview2.nupkg',
+    'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg',
+    'ef128016dd1e51c59178c827ed5b8aa3322c57afa8675d930f8109505542ad74',
+  ),
+  sdk,
+)
+for (const file of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'])
+  cp(path.join(sdk, 'lib/net462', file), path.join(webview, file))
+cp(path.join(sdk, 'runtimes/win-x64/native/WebView2Loader.dll'), path.join(webview, 'WebView2Loader.dll'))
+for (const file of ['LICENSE.txt', 'NOTICE.txt']) cp(path.join(sdk, file), path.join(webview, file))
+const bootstrap = 'MicrosoftEdgeWebview2Setup.exe'
+cp(
+  fetchFile(
+    bootstrap,
+    'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/6bc1cc9e-830a-4e02-b84e-12837808139d/' + bootstrap,
+    'aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577',
+  ),
+  path.join(work, bootstrap),
+)
+
 const node = 'node-v22.24.0-win-x64'
 unpack(
   fetchFile(
@@ -217,6 +243,9 @@ run(csc, [
   '/target:winexe',
   '/platform:x64',
   '/win32icon:' + ico,
+  '/win32manifest:' + path.join(here, 'desktop.manifest'),
+  '/reference:' + path.join(webview, 'Microsoft.Web.WebView2.WinForms.dll'),
+  '/reference:' + path.join(webview, 'Microsoft.Web.WebView2.Core.dll'),
   '/out:' + path.join(work, 'DevCast.exe'),
   '/reference:System.Windows.Forms.dll',
   '/reference:System.Drawing.dll',
@@ -224,6 +253,7 @@ run(csc, [
   path.join(work, 'Version.cs'),
   path.join(here, 'Updates.cs'),
   path.join(here, 'UpdatePackage.cs'),
+  path.join(here, 'DesktopWindow.cs'),
   path.join(here, 'Launcher.cs'),
 ])
 const deletes = []

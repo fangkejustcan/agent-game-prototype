@@ -34,6 +34,9 @@ function App() {
       cancelAnimationFrame(paint)
     }
   }, [])
+  useEffect(() => {
+    if (!s?.project) window.chrome?.webview?.postMessage('idle')
+  }, [s?.project?.id])
   if (!s)
     return (
       <div className="splash">
@@ -60,6 +63,14 @@ function Workspace({ s, offline }) {
     jump = useRef(null),
     timer = useRef(null),
     returnTo = useRef(null)
+  const desktopStatus = recording
+    ? 'recording'
+    : saving || s.busy.engineer || s.busy.host || Object.keys(s.queued).length
+      ? 'working'
+      : 'idle'
+  useEffect(() => {
+    window.chrome?.webview?.postMessage(desktopStatus)
+  }, [desktopStatus])
   const head = s.history[0].sha
   const frames = broadcastFrames(s)
   const open = (kind, initial) => setModal({ kind, initial })

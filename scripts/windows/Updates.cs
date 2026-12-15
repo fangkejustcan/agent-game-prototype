@@ -187,7 +187,7 @@ internal sealed class Updates {
         if (check.Text != text) {
             check.Text = text;
             if (update != null) tray.ShowBalloonTip(5000, "DevCast v" + update.Version + " 已就绪",
-                "从托盘退出工作台时会自动安装。",ToolTipIcon.Info);
+                "关闭 DevCast 窗口或从托盘退出时会自动安装。",ToolTipIcon.Info);
         }
         check.Enabled = checking == 0;
     }

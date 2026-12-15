@@ -1,5 +1,7 @@
 DevCast for Windows - third party software and corresponding source
 
+Microsoft.Web.WebView2 SDK 1.0.2903.40 https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40
+WebView2 SDK license and notices in runtime/webview2. Evergreen runtime https://developer.microsoft.com/microsoft-edge/webview2/
 Node.js 22.24.0 https://nodejs.org/dist/v22.24.0/
 Git for Windows MinGit 2.56.1.2 https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2
 Git source and toolchain https://github.com/git-for-windows/git/tree/v2.56.1.windows.2

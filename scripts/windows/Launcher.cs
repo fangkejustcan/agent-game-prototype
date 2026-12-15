@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -21,6 +22,14 @@ static class Launcher {
     static NotifyIcon tray;
     static bool background, normalExit;
     static Updates updates;
+    static DesktopWindow window;
+    static readonly string WebView = Path.Combine(Runtime, "webview2");
+
+    static Assembly LoadWebView(object sender, ResolveEventArgs args) {
+        var name = new AssemblyName(args.Name).Name;
+        if (name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms") return null;
+        return Assembly.LoadFrom(Path.Combine(WebView, name + ".dll"));
+    }
 
     // Closing the launcher also tears down its CLI, reference browser and voice workers.
     [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr security, string name);
@@ -64,8 +73,19 @@ static class Launcher {
     }
 
     static void Open() {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch { MessageBox.Show("请用浏览器打开 " + url, "DevCast"); }
+        if (window == null) {
+            window = new DesktopWindow(url, Home, tray.Icon, OpenLogin);
+            window.FormClosed += delegate { Application.ExitThread(); };
+            window.Show();
+            window.Start(WebView);
+            return;
+        }
+        window.Present();
+    }
+
+    static void OpenLogin(string login) {
+        try { Process.Start(new ProcessStartInfo(login) { UseShellExecute = true }); }
+        catch { MessageBox.Show(window, "无法打开授权网页，请检查系统默认浏览器。", "DevCast"); }
     }
 
     static void Set(string key, string value) { Environment.SetEnvironmentVariable(key, value); }
@@ -99,6 +119,8 @@ static class Launcher {
         using (tray = new NotifyIcon()) {
             var menu = new ContextMenu();
             var open = menu.MenuItems.Add("打开 DevCast", delegate { Open(); });
+            var hide = menu.MenuItems.Add("隐藏到托盘", delegate { if (window != null) window.ToTray(); });
+            menu.Popup += delegate { hide.Enabled = window != null && window.Visible; };
             try { updates = new Updates(Home, menu, tray); }
             catch (Exception) { /* A read-only update cache must not block local work. */ }
             menu.MenuItems.Add("退出 DevCast", delegate { Application.Exit(); });
@@ -136,7 +158,7 @@ static class Launcher {
                     if (!background) Open();
                 }
                 if (updates != null) updates.Tick();
-                if (reopen.WaitOne(0)) Open();
+                if (reopen.WaitOne(0)) { tray.Visible = true; Open(); }
                 if (!warned && voice.HasExited) {
                     warned = true;
                     tray.ShowBalloonTip(5000, "本机语音转录不可用", "仍可录音、回听和填写文字反馈。", ToolTipIcon.Warning);
@@ -146,6 +168,7 @@ static class Launcher {
             Application.Run();
             normalExit = ready && !server.HasExited;
             timer.Dispose();
+            if (window != null) window.Dispose();
         }
     }
 
@@ -156,6 +179,7 @@ static class Launcher {
 
     [STAThread]
     static void Main(string[] args) {
+        AppDomain.CurrentDomain.AssemblyResolve += LoadWebView;
         Application.EnableVisualStyles();
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         // A user can reopen the shortcut while a silent update is extracting.

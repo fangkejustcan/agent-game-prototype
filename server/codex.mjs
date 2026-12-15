@@ -98,7 +98,7 @@ export class Codex {
     child.stdin.on('error', () => {})
     child.once('error', () => this.lost('无法运行 Codex CLI，请检查安装及 PATH'))
     child.once('exit', () => this.lost('Codex CLI 已退出'))
-    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.3.0' } })
+    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.4.0' } })
     this.send({ method: 'initialized', params: {} })
     if (credentials) {
       const { config } = await this.request('config/read', { includeLayers: false })
