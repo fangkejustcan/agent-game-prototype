@@ -68,9 +68,12 @@ function Workspace({ s, offline }) {
     fold(false)
     show('feedback')
   }
-  const mark = () => {
-    feedback()
-    window.dispatchEvent(new Event('devcast:playtest-mark'))
+  const onRecording = (status) => {
+    setRecording(status)
+    if (!status) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+      feedback()
+    }
   }
   const compose = () => {
     fold(false)
@@ -229,7 +232,7 @@ function Workspace({ s, offline }) {
             playtestBuild,
             frames,
             compose,
-            mark,
+            recording,
             feedbackVisible: section === 'feedback' && !collapsed,
             review: (which) => open('review', which),
           }}
@@ -248,7 +251,8 @@ function Workspace({ s, offline }) {
             show,
             collapsed,
             heldVersion,
-            onRecording: setRecording,
+            recording,
+            onRecording,
             tryLatest: heldVersion && s.preview ? tryLatest : null,
           }}
         />
@@ -265,7 +269,7 @@ function Workspace({ s, offline }) {
         ) : modal.kind === 'project' ? (
           <Instructions close={close} />
         ) : (
-          <Settings {...shared} close={close} />
+          <Settings {...shared} close={close} iterate={modal.initial?.iterate} />
         ))}
       {toast && (
         <button className="toast" role="status" onClick={() => note('')}>

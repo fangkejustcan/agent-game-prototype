@@ -123,7 +123,7 @@ export class Recorder {
     this.game = node
     if (node) this.post('start')
   }
-  async start(mic) {
+  async start(mic, onRecording) {
     const s = this.session
     if (mic) {
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
@@ -149,8 +149,6 @@ export class Recorder {
           await saveSession(s)
         })
       }
-      stream.getAudioTracks()[0].onended = () => this.warn('麦克风已断开，已有录音仍可回放')
-      this.recorder.onerror = () => this.warn('录音设备出错，请结束试玩并检查原音')
     }
     const game = visibleGame()
     if (!game) throw Error('请先打开可操作的游戏画面')
@@ -162,9 +160,27 @@ export class Recorder {
     if (this.abort.signal.aborted) return
     const { signal } = this.abort
     if (this.recorder) {
+      const track = this.stream.getAudioTracks()[0]
+      const reportMic = () => {
+        if (track.readyState !== 'live' || this.recorder.state === 'inactive') {
+          onRecording('lost')
+          this.warn('录音已中断，已录的部分仍可回听。')
+        } else onRecording(track.muted || !track.enabled ? 'muted' : 'mic')
+      }
+      for (const type of ['mute', 'unmute', 'ended']) track.addEventListener(type, reportMic, { signal })
+      this.recorder.addEventListener('stop', reportMic, { signal })
+      this.recorder.addEventListener(
+        'error',
+        () => {
+          onRecording('lost')
+          this.warn('录音设备出错，请结束试玩并检查原音')
+        },
+        { signal },
+      )
       s.audio.startedAt = Date.now()
       this.recorder.start(1000)
-    }
+      reportMic()
+    } else onRecording('game')
     const event = (data) => {
       const e = { ...data, id: id('event'), at: Date.now(), sequence: s.events.length }
       s.events.push(e)
@@ -289,10 +305,7 @@ export class Recorder {
         recorder.addEventListener('stop', resolve, { once: true })
         recorder.stop()
       })
-    this.stream?.getTracks().forEach((track) => {
-      track.onended = null
-      track.stop()
-    })
+    this.stream?.getTracks().forEach((track) => track.stop())
     if (stopped) await stopped
     await this.writes
     if (s.url) await saveSession(s)

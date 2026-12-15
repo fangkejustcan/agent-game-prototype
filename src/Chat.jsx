@@ -302,6 +302,7 @@ export default function Chat({
   show,
   collapsed,
   heldVersion,
+  recording,
   onRecording,
 }) {
   const testing = section === 'feedback'
@@ -447,7 +448,10 @@ export default function Chat({
           </IconButton>
         )}
       </div>
-      <Playtest {...{ s, enterGame, tryLatest, open, act, notify, onRecording }} visible={testing} />
+      <Playtest
+        {...{ s, enterGame, tryLatest, open, act, notify, recording, onRecording }}
+        visible={testing}
+      />
       <div
         className="stream"
         ref={stream}

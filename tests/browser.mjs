@@ -30,7 +30,11 @@ try {
     }
   }
   const channel = process.env.BROWSER_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined)
-  browser = await chromium.launch({ channel, headless: true })
+  browser = await chromium.launch({
+    channel,
+    headless: true,
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(9000)
   const errors = []
@@ -205,6 +209,8 @@ try {
   await page.frameLocator('.screen iframe').getByText('local').waitFor()
   await page.route('http://127.0.0.1:4318/**', (route) => route.fulfill({ json: { ready: false } }))
   await button('试玩反馈').click()
+  assert.equal(await button('录制麦克风').getAttribute('aria-pressed'), 'true')
+  await button('录制麦克风').click()
   await button('开始试玩').click()
   await page.locator('.vt-summary img').waitFor()
   assert.equal(await page.locator('.vt-shot').count(), 0)
@@ -222,7 +228,26 @@ try {
   await page.frameLocator('.screen iframe').locator('input').pressSequentially('xyz')
   await button('结束试玩').click()
   await button('导出反馈 ZIP').waitFor()
+  assert.equal(await button('迭代修改').isDisabled(), true)
   assert.match(await page.locator('.vt-summary').innerText(), /0 次操作/)
+  const offlineActions = []
+  const mockAction = (route) => {
+    offlineActions.push(route.request().postDataJSON().type)
+    return route.fulfill({ json: { ok: true } })
+  }
+  await page.route('**/api/action', mockAction)
+  await page.route('**/api/playtest', mockAction)
+  await button('补充文字').click()
+  await page.locator('.vt-note textarea:focus').fill('让标题更大')
+  await button('迭代修改').click()
+  await page.keyboard.press('Escape')
+  assert.deepEqual(offlineActions, [])
+  await button('迭代修改').click()
+  await button('连接并迭代修改').click()
+  await page.locator('.vt-delivered').waitFor()
+  assert.deepEqual(offlineActions, ['connect', 'playtest'])
+  await page.unroute('**/api/action', mockAction)
+  await page.unroute('**/api/playtest', mockAction)
   await button('直播解说').click()
   assert.equal(await readFile(path.join(blank.path, 'index.html'), 'utf8'), entry)
   console.log('OK • HTML-only game capture, ignored form keys, unchanged project files')
@@ -492,11 +517,17 @@ try {
     return route.fulfill({ json: { ok: true } })
   })
   await viewerButton('试玩反馈').click()
+  await viewerButton('录制麦克风').click()
   await viewerButton('开始试玩').click()
   await viewer.locator('.vt-summary img').waitFor()
-  await viewer.locator('.vt-live').waitFor()
+  await viewer.locator('.record-status.game').waitFor()
+  assert.equal(await viewer.locator('.record-status.mic').count(), 0)
+  const stopButton = viewer.locator('.vt-footer .vt-stop')
+  const animation = (locator) => locator.evaluate((el) => getComputedStyle(el).animationName)
+  assert.equal(await animation(stopButton), 'none')
   assert.equal(await viewer.locator('.camera-mode').count(), 0)
-  assert.equal(await viewer.locator('.vt-footer .vt-primary').count(), 0)
+  assert.equal(await viewer.locator('.vt-footer .vt-primary').innerText(), '结束试玩')
+  assert.equal(await viewerButton('标记此刻').count(), 0)
   await viewerButton('收起侧栏').click()
   await viewerButton('查看录制中的试玩').click()
   await viewerButton('直播解说').click()
@@ -507,18 +538,17 @@ try {
   assert.equal(await gamePage.locator('canvas').getAttribute('data-playing'), '1')
   await gamePage.locator('canvas').click({ position: { x: 112, y: 54 } })
   await viewer.keyboard.press('Space')
-  await viewerButton('收起侧栏').click()
-  await viewerButton('标记此刻').click()
+  await viewerButton('补充文字').click()
   await viewer.waitForSelector('.vt-note textarea:focus')
   await viewer.getByLabel('试玩意见', { exact: true }).fill('跳跃再高一点')
-  await viewerButton('标记此刻').click()
+  await viewerButton('补充文字').click()
   await viewer.locator('.vt-note textarea').nth(1).waitFor()
   await viewer.waitForSelector('.vt-note textarea:focus')
   await viewer.locator('.vt-note textarea').first().fill('private note')
   assert.equal(await viewer.locator('.vt-note textarea').nth(1).inputValue(), '跳跃再高一点')
   await viewer.getByLabel('选中这条反馈').first().uncheck()
   assert.equal(feedback.length, 0)
-  await viewerButton('发送给工程 Codex · 1').click()
+  await viewerButton('提前交给工程').click()
   await viewer.locator('.vt-note').getByText('已发送').waitFor()
   assert.equal(feedback.length, 1)
   assert.equal(feedback[0].projectId, base.project.id)
@@ -547,7 +577,8 @@ try {
   await gamePage.locator('canvas').click({ position: { x: 84, y: 50 } })
   await viewer.keyboard.press('Control+Shift+y')
   await viewer.waitForSelector('.scene-asset')
-  await viewerButton('试玩反馈').click()
+  await viewerButton('迭代修改').waitFor()
+  assert.equal(await viewerButton('迭代修改').isDisabled(), true)
   await viewerButton('导出反馈 ZIP').waitFor()
   const download = viewer.waitForEvent('download')
   await viewerButton('导出反馈 ZIP').click()
@@ -564,6 +595,7 @@ try {
   assert.ok(!zip['audio.webm'])
   await viewerButton('返回试玩历史').click()
   await viewer.locator('.vt-row').first().click()
+  await viewerButton('查看采样画面').click()
   await viewer.locator('.vt-shot img').waitFor()
   await viewer.locator('.vt-note').getByText('已发送').waitFor()
   await viewerButton('删除本机记录').click()
@@ -571,7 +603,7 @@ try {
   await viewerButton('开始试玩').waitFor()
   await viewer.locator('.vt-row').waitFor({ state: 'hidden' })
   await viewerButton('直播解说').click()
-  console.log('OK • mark in game, send selected screenshot, shortcut, follow, local history and ZIP')
+  console.log('OK • in-game text feedback, selected screenshot, shortcut, follow, local history and ZIP')
   await viewerButton('回看').click()
   await viewerButton('游戏版本').click()
   await viewerButton('下一页').click()
@@ -582,13 +614,11 @@ try {
   await viewerButton('开始试玩').click()
   await viewer.locator('.vt-summary img').waitFor()
   assert.equal(await viewer.locator('iframe[data-playtest]').getAttribute('data-head'), base.history[0].sha)
-  await viewerButton('全屏').click()
-  await viewer.locator('.quick-mark').click()
-  await viewer.locator('.vt-note textarea:focus').waitFor()
-  assert.equal(await viewer.evaluate(() => !!document.fullscreenElement), false)
   await viewer.locator('.vt-latest').click()
   await viewer.locator('iframe[data-head="' + nextBuild.history[0].sha + '"]').waitFor()
-  await viewerButton('结束试玩').click()
+  await viewerButton('全屏').click()
+  await viewer.locator('.quick-stop').click()
+  await viewer.waitForFunction(() => !document.fullscreenElement)
   await viewerButton('导出反馈 ZIP').waitFor()
   assert.equal(
     await viewer.locator('iframe[data-playtest]').getAttribute('data-head'),
@@ -596,6 +626,111 @@ try {
   )
   await viewerButton('直播解说').click()
   console.log('OK • gallery pagination and deliberate switch from historical playtest to latest build')
+  // The browser records its own synthetic microphone. Only the transcription
+  // response and the submission endpoint are simulated.
+  await viewerButton('试玩反馈').click()
+  await viewerButton('返回试玩历史').click()
+  let releaseTranscript
+  const transcription = new Promise((resolve) => {
+    releaseTranscript = resolve
+  })
+  let audioBytes = 0
+  const voice = 'http://127.0.0.1:4318/**'
+  await viewer.unroute(voice)
+  await viewer.route(voice, async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (path === '/health') return route.fulfill({ json: { ready: true, service: 'vibe-iter-whisper' } })
+    if (path.endsWith('/audio')) audioBytes = req.postDataBuffer().length
+    if (path.endsWith('/transcription')) {
+      await transcription
+      return route.fulfill({
+        json: { status: 'complete', segments: [{ start: 0, end: 1, text: '把角色跳跃高度调低一点' }] },
+      })
+    }
+    return route.fulfill({ json: { status: 'running' } })
+  })
+  await viewer.evaluate(() => {
+    const devices = navigator.mediaDevices
+    const get = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async (constraints) => {
+      const stream = await get(constraints)
+      window.track = stream.getAudioTracks()[0]
+      return stream
+    }
+  })
+  await viewerButton('录制麦克风').click()
+  await viewerButton('开始试玩并录音').click()
+  const badge = viewer.locator('.vt-toolbar .record-status.mic')
+  await badge.waitFor()
+  assert.equal(await badge.innerText(), '录音中')
+  assert.equal(await animation(badge), 'record-pulse')
+  assert.equal(await animation(stopButton), 'record-pulse')
+  await viewer.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await stopButton.evaluate((el) => getComputedStyle(el).animationIterationCount), '1')
+  await viewer.emulateMedia({ reducedMotion: 'no-preference' })
+  await viewer.evaluate(() => {
+    window.track.enabled = false
+    window.track.dispatchEvent(new Event('mute'))
+  })
+  await viewer.locator('.record-status.muted').waitFor()
+  assert.equal(await badge.count(), 0)
+  assert.equal(await animation(stopButton), 'none')
+  await viewer.evaluate(() => {
+    window.track.enabled = true
+    window.track.dispatchEvent(new Event('unmute'))
+  })
+  await badge.waitFor()
+  await viewerButton('收起侧栏').click()
+  await viewer.locator('.topbar .record-status.mic').waitFor()
+  await viewerButton('查看录制中的试玩').click()
+  await viewerButton('全屏').click()
+  await viewer.locator('.controls .record-status.mic').waitFor()
+  const quickStop = viewer.locator('.controls .quick-stop')
+  assert.equal(await animation(quickStop), 'record-pulse')
+  await viewerButton('退出全屏').click()
+  await viewer.locator('.vt-summary img').waitFor()
+  await viewer.waitForFunction(() => !document.fullscreenElement)
+  await quickStop.waitFor({ state: 'detached' })
+  await stopButton.click()
+  await viewerButton('迭代修改').waitFor()
+  assert.equal(await viewer.evaluate(() => window.track.readyState), 'ended')
+  assert.equal(await viewer.locator('.record-status').count(), 0)
+  assert.equal(await viewerButton('迭代修改').isDisabled(), true)
+  releaseTranscript()
+  await viewer.locator('.vt-note textarea:enabled').waitFor()
+  assert.ok(audioBytes > 0)
+  assert.equal(feedback.length, 1)
+  assert.equal(await viewer.locator('.vt-footer .vt-primary').innerText(), '迭代修改')
+  await viewerButton('迭代修改').click()
+  await viewer.locator('.vt-delivered').waitFor()
+  assert.equal(feedback.length, 2)
+  assert.equal(feedback[1].notes[0].text, '把角色跳跃高度调低一点')
+  assert.equal(feedback[1].notes.length, 1)
+  assert.match(feedback[1].notes[0].screenshot, /^data:image\/jpeg/)
+  assert.ok(!('audio' in feedback[1]) && !('transcript' in feedback[1]))
+  assert.equal(await viewerButton('迭代修改').count(), 0)
+  console.log('OK • mic pulse and mute status, automatic transcription, one-click iteration with screenshots')
+  await viewerButton('返回试玩历史').click()
+  await viewerButton('开始试玩并录音').click()
+  await badge.waitFor()
+  await viewerButton('转录到这里').click()
+  await viewer.locator('.vt-footer').getByText('本机转录中').waitFor()
+  await viewer.evaluate(() => {
+    window.track.stop()
+    window.track.dispatchEvent(new Event('ended'))
+  })
+  await viewer.locator('.record-status.lost').waitFor()
+  assert.equal(await animation(stopButton), 'none')
+  await stopButton.click()
+  await viewerButton('迭代修改').waitFor()
+  assert.equal(await viewer.locator('.record-status').count(), 0)
+  await viewer.locator('.vt-note textarea:enabled').waitFor()
+  assert.equal(await viewer.locator('.vt-note').count(), 1)
+  assert.equal(feedback.length, 2)
+  console.log(
+    'OK • lost microphone stops the pulse and ending a partial transcription does not submit or duplicate feedback',
+  )
   assert.equal(calls.length, 1)
   await draw([], { connected: false, visualHost: undefined })
   await viewer.locator('.mode:not(.online)').click()

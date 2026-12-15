@@ -1,5 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Mic, MicOff, X } from 'lucide-react'
+
+export function RecordingStatus({ status }) {
+  const label = { mic: '录音中', muted: '麦克风静音', lost: '录音中断', game: '未开启录音' }[status]
+  if (!label) return null
+  return (
+    <span className={'record-status ' + status} role="status">
+      {status === 'mic' ? <Mic size={15} /> : <MicOff size={15} />}
+      {label}
+    </span>
+  )
+}
 
 export const clock = (t, full = false) =>
   new Date(t).toLocaleTimeString('zh-CN', {

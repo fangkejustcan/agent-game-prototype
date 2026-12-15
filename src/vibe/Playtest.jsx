@@ -7,7 +7,7 @@ import {
   Download,
   Play,
   Square,
-  Send,
+  WandSparkles,
   ChevronLeft,
   Trash2,
   Check,
@@ -18,15 +18,25 @@ import {
   Clock3,
   Plus,
 } from 'lucide-react'
-import { IconButton, clock } from '../Controls'
+import { IconButton, RecordingStatus, clock } from '../Controls'
 import { closestFrame, feedbackContext, report, duration, id, handoff, selectedNotes } from './context.mjs'
 import { saveSession, getSession, listSessions, getAudioBlob, deleteSession } from './database.ts'
 import { Recorder, transcribe, downloadZip, voiceReady } from './recorder.mjs'
 import './playtest.css'
 
-export default function Playtest({ s, visible, enterGame, act, notify, open, tryLatest, onRecording }) {
+export default function Playtest({
+  s,
+  visible,
+  enterGame,
+  act,
+  notify,
+  open,
+  tryLatest,
+  recording,
+  onRecording,
+}) {
   const [session, choose] = useState(null)
-  const [mic, toggleMic] = useState(false)
+  const [mic, toggleMic] = useState(true)
   const [busy, working] = useState('')
   const [issue, warn] = useState('')
   const [available, ready] = useState(null)
@@ -37,6 +47,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
   const [review, showReview] = useState(false)
   const [, update] = useReducer((n) => n + 1, 0)
   const recorder = useRef(null),
+    pending = useRef(null),
     job = useRef(null),
     release = useRef(null),
     content = useRef(null),
@@ -53,18 +64,29 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
     if (active && recorder.current) recorder.current.persist(() => saveSession(session))
     else saveSession(session).catch((e) => warn(e.message))
   }
-  const run = async (label, fn) => {
-    if (busy) return
+  const run = (label, fn) => {
+    if (pending.current) return
     working(label)
     warn('')
-    try {
-      await fn()
-    } catch (e) {
-      if (e.name !== 'AbortError')
-        warn(e.name === 'NotAllowedError' ? '未获得麦克风许可，关闭麦克风也能试玩。' : e.message)
-    } finally {
-      working('')
-    }
+    const operation = Promise.resolve()
+      .then(fn)
+      .catch((e) => {
+        if (e.name !== 'AbortError')
+          warn(
+            e.name === 'NotAllowedError'
+              ? '未获得麦克风许可，关闭语音反馈也能试玩。'
+              : e.name === 'NotFoundError'
+                ? '未找到麦克风，可以关闭语音反馈后试玩。'
+                : e.message,
+          )
+      })
+      .finally(() => {
+        if (pending.current !== operation) return
+        pending.current = null
+        working('')
+      })
+    pending.current = operation
+    return operation
   }
   useEffect(() => {
     if (!visible) return
@@ -99,7 +121,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       done = true
       if (src) URL.revokeObjectURL(src)
     }
-  }, [session?.id, active])
+  }, [session?.id, active, active ? 0 : session?.audio?.bytes])
   const start = () =>
     run('启动中', async () => {
       release.current = enterGame()
@@ -119,10 +141,9 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       try {
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
         if (engine.abort.signal.aborted) return
-        await engine.start(mic)
+        await engine.start(mic, onRecording)
         if (engine.abort.signal.aborted) return
         choose(next)
-        onRecording(mic ? 'mic' : 'game')
         showReview(false)
         engine.game?.focus()
       } catch (e) {
@@ -149,22 +170,35 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       update()
     }
   }
-  const stop = () =>
-    run('正在保存', async () => {
-      const engine = recorder.current
-      recorder.current = null
+  const stop = () => {
+    const engine = recorder.current
+    if (!engine || !active) return
+    // Stop the microphone immediately, even during a partial transcription.
+    // Finish that request before uploading the complete audio for this session.
+    const previous = pending.current
+    pending.current = null
+    recorder.current = null
+    const saved = engine.stop()
+    onRecording(false)
+    setInspect(null)
+    showReview(!session.audio && !session.notes.length)
+    content.current?.scrollTo({ top: 0 })
+    return run('正在保存', async () => {
       try {
-        await engine.stop()
+        await saved
       } finally {
         release.current?.()
-        onRecording(false)
-        showReview(true)
         update()
       }
-      if (session.audio?.bytes) await recognize(session)
+      await previous
+      if (session.audio?.bytes) {
+        warn('')
+        await recognize(session)
+      } else if (session.audio) warn('没有录到声音。可以补充文字，或检查麦克风后再试。')
     })
+  }
   const marker = () =>
-    run('正在标记', async () => {
+    run('添加文字', async () => {
       let note
       if (active) note = await recorder.current.marker()
       else {
@@ -189,8 +223,8 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       )
     })
   const send = () =>
-    run('发送中', async () => {
-      if (active) await recorder.current.writes
+    run('正在提交反馈', async () => {
+      if (active) await recorder.current?.writes
       const payload = handoff(session)
       if (payload.notes.length > 60) throw Error('每批最多发送 60 条，请取消部分勾选后分批发送')
       if (!payload.notes.length) throw Error('请先写下想改进的地方')
@@ -199,10 +233,11 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       for (const n of session.notes) if (ids.has(n.id)) n.sent = true
       session.lastSentHead = s.history[0].sha
       await saveSession(session)
-      notify('已将 ' + ids.size + ' 条试玩意见转交工程 Codex')
+      notify('工程 Codex 已收到 ' + ids.size + ' 条反馈')
       update()
       if (active) recorder.current?.game?.focus()
     })
+  const iterate = () => (s.connected ? send() : open('settings', { iterate: send }))
   const load = (row) =>
     run('打开中', async () => {
       const item = await getSession(row.id)
@@ -213,7 +248,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
         if (item.audio) item.audio.bytes = (await getAudioBlob(item.id)).size
       }
       choose(item)
-      showReview(true)
+      showReview(!item.audio && !item.notes.length)
       setInspect(null)
       ask(false)
     })
@@ -227,15 +262,12 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
     }
     window.addEventListener('keydown', shortcut)
     window.addEventListener('devcast:playtest-stop', stop)
-    window.addEventListener('devcast:playtest-mark', marker)
     return () => {
       window.removeEventListener('keydown', shortcut)
       window.removeEventListener('devcast:playtest-stop', stop)
-      window.removeEventListener('devcast:playtest-mark', marker)
     }
   })
-  // The send action appears as soon as the first note has text. Keep the
-  // editor in view when the action bar or the mobile keyboard grows.
+  // Keep the editor in view when the action bar or the mobile keyboard grows.
   useEffect(() => {
     const body = content.current
     if (!body || !visible) return
@@ -248,6 +280,21 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
   }, [visible, session?.id])
   if (!visible) return null
   const actions = session ? selectedNotes(session) : []
+  const delivered = !!session?.notes.length && session.notes.every((n) => n.sent)
+  const feedbackHint = actions.length
+    ? '将发送 ' +
+      actions.length +
+      ' 条反馈、相关操作和最多 8 张图。' +
+      (session.audio ? '原音留在本机。' : '')
+    : session?.notes.some((n) => !n.sent && n.text.trim())
+      ? '勾选要交给工程的反馈。'
+      : ''
+  const emptyHint = {
+    mic: '直接说出想改的地方，结束试玩后会自动整理。',
+    muted: '麦克风已静音，恢复后再说，也可以点「补充文字」。',
+    lost: '录音已中断，可以点「补充文字」继续记录意见。',
+    game: '麦克风已关闭，可以点「补充文字」记录意见。',
+  }[recording]
   const frame = inspect || session?.frames.at(-1)
   const warning = issue && (
     <div className="vt-warning" role="status">
@@ -261,18 +308,24 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
           <div className="vt-intro">
             <h2>记录试玩</h2>
             <p>
-              边玩边标记想改的地方。截图和操作保存在本机，选中并发送后，工程会收到反馈，解说会在直播中展示。
+              {mic ? '边玩边说想改的地方，结束后自动转成文字。' : '试玩时可以随时补充文字。'}
+              点「迭代修改」，工程 Codex 就会根据反馈修改游戏，解说会展示相关截图。
             </p>
             <button
               className={'vt-mic ' + (mic ? 'enabled' : '')}
               onClick={() => toggleMic(!mic)}
               aria-pressed={mic}
               aria-label="录制麦克风"
+              disabled={!!busy}
             >
               {mic ? <Mic size={17} /> : <MicOff size={17} />}
               <span>
-                录制麦克风
-                {mic && <small>{available ? '可在本机转成文字' : '本机转录未就绪，可回听录音'}</small>}
+                语音反馈
+                {mic && (
+                  <small>
+                    {available === false ? '本机转录未就绪，可回听录音' : '麦克风原音只保存在本机'}
+                  </small>
+                )}
               </span>
               <span className="spacer" />
               <i className="switch" aria-hidden="true" data-on={mic}>
@@ -281,7 +334,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
             </button>
             <button className="vt-primary" onClick={start} disabled={!!busy || !s.preview}>
               <Play size={15} fill="currentColor" />
-              {busy || (s.preview ? '开始试玩' : '等待游戏入口')}
+              {busy || (s.preview ? (mic ? '开始试玩并录音' : '开始试玩') : '等待游戏入口')}
             </button>
           </div>
           {warning}
@@ -322,16 +375,28 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                 <ChevronLeft />
               </IconButton>
             )}
-            <span className={active ? 'vt-live' : ''}>
-              {active ? '记录中' : session.status === 'interrupted' ? '已恢复' : '试玩回顾'}
-            </span>
+            {active ? (
+              <RecordingStatus status={recording} />
+            ) : (
+              <span>{session.status === 'interrupted' ? '已恢复' : '试玩回顾'}</span>
+            )}
             <code>{duration((session.endedAt || Date.now()) - session.startedAt)}</code>
             <div className="spacer" />
             {active ? (
-              <button className="vt-stop" title="Ctrl+Shift+Y" onClick={stop} disabled={!!busy}>
-                <Square size={12} fill="currentColor" />
-                结束试玩
-              </button>
+              session.audio && (
+                <button
+                  className="vt-link"
+                  disabled={!!busy || !session.audio.bytes}
+                  onClick={() =>
+                    run('准备录音', async () => {
+                      await recorder.current.writes
+                      await recognize(session)
+                    })
+                  }
+                >
+                  转录到这里
+                </button>
+              )
             ) : (
               <>
                 <IconButton
@@ -436,24 +501,6 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                 </div>
               </div>
             )}
-            {active && session.audio && (
-              <p className="vt-sound">
-                <Mic size={15} />
-                {session.audio.bytes ? '正在录音' : '等待麦克风数据'}
-                <button
-                  className="vt-link"
-                  disabled={!!busy || !session.audio.bytes}
-                  onClick={() =>
-                    run('准备录音', async () => {
-                      await recorder.current.writes
-                      await recognize(session)
-                    })
-                  }
-                >
-                  转录到这里
-                </button>
-              </p>
-            )}
             {url && (
               <>
                 <audio controls ref={audioPlayer} src={url} aria-label="试玩原音" />
@@ -467,19 +514,18 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
               </>
             )}
             {warning}
-            {!!session.notes.length && (
-              <div className="row vt-history">
-                <Flag size={15} />
-                试玩意见
-                <span className="spacer" />
-                <small>{session.notes.length} 条</small>
-              </div>
-            )}
-            {!session.notes.length && (
+            <div className="row vt-history">
+              <Flag size={15} />
+              试玩意见{!!session.notes.length && ' · ' + session.notes.length}
+              <span className="spacer" />
+              <button className="vt-link" disabled={!!busy} onClick={marker}>
+                <Plus size={14} />
+                补充文字
+              </button>
+            </div>
+            {!session.notes.length && !busy && !issue && (
               <p className="vt-empty">
-                {active
-                  ? '想改哪里？点「标记此刻」保留画面，写下你的意见。'
-                  : '拖动时间条找到想改的画面，添加反馈。'}
+                {active ? emptyHint : '还没有反馈。可补充文字，也可以展开截图选择对应画面。'}
               </p>
             )}
             {session.notes
@@ -520,7 +566,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                         }}
                       >
                         <code>{duration(n.at - session.startedAt)}</code>
-                        {n.source === 'voice' ? '语音' : '标记'}
+                        {n.source === 'voice' ? '语音' : '文字'}
                       </button>
                       <span className="spacer" />
                       {photo?.screenshot && (
@@ -586,27 +632,38 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                 )}
               </div>
             )}
-            <button
-              className={actions.length ? 'vt-mark' : 'vt-mark primary'}
-              disabled={!!busy}
-              onClick={marker}
-            >
-              {active ? <Flag size={16} /> : <Plus size={16} />}
-              {active ? '标记此刻' : '添加反馈'}
-            </button>
-            {!!actions.length && (
+            {!busy && feedbackHint && <p>{feedbackHint}</p>}
+            {active ? (
               <>
+                {!!actions.length && (
+                  <button className="vt-early" disabled={!!busy} onClick={iterate}>
+                    提前交给工程
+                  </button>
+                )}
                 <button
-                  className="vt-primary"
-                  disabled={!!busy}
-                  onClick={() => (s.connected ? send() : open('settings'))}
+                  className="vt-primary vt-stop"
+                  data-mic={recording === 'mic'}
+                  title="Ctrl+Shift+Y"
+                  onClick={stop}
                 >
-                  <Send size={15} />
-                  {s.connected ? '发送给工程 Codex' : '连接 Codex 后发送'}
-                  {actions.length ? ' · ' + actions.length : ''}
+                  <Square size={13} fill="currentColor" />
+                  结束试玩
                 </button>
-                <p>仅发送勾选的意见、附近操作和最多 8 张图。原音留在本机。</p>
               </>
+            ) : delivered ? (
+              <div className="vt-delivered row" role="status">
+                <Check size={16} />
+                已交给工程 Codex
+              </div>
+            ) : (
+              <button
+                className="vt-primary vt-iterate"
+                disabled={!!busy || !actions.length}
+                onClick={iterate}
+              >
+                <WandSparkles size={17} />
+                迭代修改
+              </button>
             )}
           </div>
         </>

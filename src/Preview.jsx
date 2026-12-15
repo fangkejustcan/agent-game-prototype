@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import {
-  Flag,
+  Square,
   Gamepad2,
   RefreshCw,
   VolumeX,
@@ -21,7 +21,7 @@ import {
   Keyboard,
   ArrowLeft,
 } from 'lucide-react'
-import { IconButton, GameFrame, clock } from './Controls'
+import { IconButton, GameFrame, RecordingStatus, clock } from './Controls'
 import { liveFrame, mediaVersion, mediaUrl, imageSource, onAir } from './broadcast.mjs'
 import { Storyboard, ReelPlayer, reelType } from './Broadcast.jsx'
 
@@ -73,7 +73,7 @@ export default function Preview({
   compose,
   review,
   feedbackVisible,
-  mark,
+  recording,
 }) {
   const player = useRef(null)
   const [finished, finish] = useState(null)
@@ -356,16 +356,16 @@ export default function Preview({
                 {isPast || !s.preview ? '回到最新' : '返回游戏'}
               </button>
             )}
-            {playtestBuild && (full || !feedbackVisible) && (
+            {full && recording && <RecordingStatus status={recording} />}
+            {recording && (full || !feedbackVisible) && (
               <button
-                className="quick-mark"
-                onClick={() => {
-                  mark()
-                  if (full) document.exitFullscreen().catch(() => {})
-                }}
+                className="quick-stop"
+                data-mic={recording === 'mic'}
+                title="Ctrl+Shift+Y"
+                onClick={() => window.dispatchEvent(new Event('devcast:playtest-stop'))}
               >
-                <Flag size={15} />
-                标记此刻
+                <Square size={12} fill="currentColor" />
+                结束试玩
               </button>
             )}
             {(available || held || isPast) && !playtestBuild && !manualGame && (

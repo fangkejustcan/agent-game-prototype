@@ -5,12 +5,11 @@ import {
   PanelRightOpen,
   LoaderCircle,
   Square,
-  Mic,
   FileCode2,
   AudioLines,
 } from 'lucide-react'
 import { Projects } from './Projects'
-import { IconButton, Modal } from './Controls'
+import { IconButton, Modal, RecordingStatus } from './Controls'
 
 function Runtime({ since }) {
   const [now, tick] = useState(Date.now())
@@ -60,8 +59,7 @@ export function Header({
           title="返回试玩反馈"
           aria-label="查看录制中的试玩"
         >
-          {recording === 'mic' ? <Mic size={14} /> : <i />}
-          <span>{recording === 'mic' ? '录音中' : '记录中'}</span>
+          <RecordingStatus status={recording} />
         </button>
       )}
       {busy && (
@@ -127,7 +125,7 @@ export function Header({
   )
 }
 
-export function Settings({ state: s, close, act }) {
+export function Settings({ state: s, close, act, iterate }) {
   const [busy, work] = useState(false)
   const [error, report] = useState('')
   const active = s.busy.host || s.busy.engineer
@@ -135,8 +133,9 @@ export function Settings({ state: s, close, act }) {
     work(true)
     report('')
     try {
-      await act({ type: s.connected ? 'disconnect' : 'connect' }, true)
+      if (!iterate || !s.connected) await act({ type: s.connected ? 'disconnect' : 'connect' }, true)
       close()
+      if (iterate) await iterate()
     } catch (e) {
       report(e.message)
     } finally {
@@ -175,18 +174,30 @@ export function Settings({ state: s, close, act }) {
             <code>codex login</code>。
           </p>
         )}
-        {s.connected && active && <p>任务结束或停止后可以断开连接。</p>}
+        {iterate ? (
+          <p>确认后，工程 Codex 将按已选的试玩反馈修改当前项目。</p>
+        ) : (
+          s.connected && active && <p>任务结束或停止后可以断开连接。</p>
+        )}
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <button
-          className={s.connected ? 'outline' : 'primary'}
-          disabled={busy || !!(s.connected && active)}
+          className={s.connected && !iterate ? 'outline' : 'primary'}
+          disabled={busy || !!(!iterate && s.connected && active)}
           onClick={action}
         >
-          {busy ? '请稍候…' : s.connected ? '断开连接' : '连接 Codex'}
+          {busy
+            ? '请稍候…'
+            : iterate
+              ? s.connected
+                ? '迭代修改'
+                : '连接并迭代修改'
+              : s.connected
+                ? '断开连接'
+                : '连接 Codex'}
         </button>
       </div>
     </Modal>

@@ -314,15 +314,72 @@ button.primary:not(:disabled):hover,
 .pending-dot {
   background: #edbe78;
 }
-.record-indicator {
-  color: #ff9595;
-  font-size: 12px;
+.topbar .record-indicator {
+  padding: 0 3px;
 }
-.record-indicator i {
-  width: 7px;
-  height: 7px;
-  background: currentColor;
+.record-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  flex: none;
+  border-radius: 8px;
+  color: #ffd18b;
+  background: #f9af3920;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.record-status.game {
+  color: var(--muted);
+  background: var(--hover);
+}
+.controls .record-status {
+  margin-right: 10px;
+}
+.record-status.mic,
+.vt button.vt-stop[data-mic='true'],
+.controls .quick-stop[data-mic='true'] {
+  color: white;
+  background: #bd243f;
+  animation: record-pulse 1.5s ease-in-out infinite;
+}
+.vt button.vt-stop[data-mic='true']:not(:disabled):hover,
+.quick-stop[data-mic='true']:hover {
+  color: white;
+  filter: brightness(1.08);
+}
+.record-status.mic::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
   border-radius: 50%;
+  background: currentColor;
+  animation: record-light 1.5s ease-in-out infinite;
+}
+@keyframes record-pulse {
+  0%,
+  100% {
+    background: #a51f36;
+    box-shadow: 0 0 0 1px #ff63746b;
+  }
+  50% {
+    background: #d32b44;
+    box-shadow:
+      0 0 0 4px #ff36512e,
+      0 0 17px #ff36514d;
+  }
+}
+@keyframes record-light {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .pending-dot {
   position: absolute;
@@ -437,7 +494,7 @@ iframe {
 .camera-mode button,
 .controls .review-btn,
 .controls .back,
-.quick-mark {
+.quick-stop {
   height: 31px;
   padding: 0 9px;
   gap: 6px;
@@ -472,9 +529,9 @@ iframe {
 .controls .back {
   color: var(--green);
 }
-.quick-mark {
-  background: var(--tint);
-  color: var(--green);
+.quick-stop {
+  background: var(--raised);
+  color: var(--ink);
 }
 .controls .review-btn {
   font-size: 12.5px;
@@ -635,7 +692,7 @@ dialog::backdrop {
   .camera-mode button,
   .controls .back,
   .review-btn,
-  .quick-mark {
+  .quick-stop {
     padding: 0 6px;
   }
   .shot-title {
@@ -724,8 +781,7 @@ dialog::backdrop {
     font-size: 12px;
   }
   .engineering-btn span,
-  .stop-task span,
-  .record-indicator span {
+  .stop-task span {
     display: none;
   }
   .mode.local {
@@ -804,8 +860,7 @@ dialog::backdrop {
   .topbar .wide-label,
   .brand span,
   .slash,
-  .stop-task span,
-  .record-indicator span {
+  .stop-task span {
     display: none;
   }
 }
@@ -814,6 +869,22 @@ dialog::backdrop {
     --side: min(56vw, 270px);
   }
   .workspace:not(.compact) .controls .game-actions {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .topbar:has(.record-indicator) .brand,
+  .topbar:has(.record-indicator) .divider {
+    display: none;
+  }
+  .topbar:has(.record-indicator) {
+    gap: 2px;
+  }
+  .record-status {
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .player:fullscreen .controls:has(.quick-stop) .game-actions {
     display: none;
   }
 }
