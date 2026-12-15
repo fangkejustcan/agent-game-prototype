@@ -2,7 +2,7 @@ import http from 'node:http'
 import { watch } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { build, createServer as viteServer } from 'vite'
+import { BrowserLogin } from './login.mjs'
 import { root } from './project.mjs'
 import { Library, pickDirectory } from './folders.mjs'
 import { createReference } from './reference.mjs'
@@ -11,6 +11,7 @@ import { Studio } from './studio.mjs'
 import { preferenceStore } from './preferences.mjs'
 
 const dev = process.argv.includes('--dev')
+const login = new BrowserLogin()
 const port = Number(process.env.PORT || 5173)
 const reference = createReference('http://127.0.0.1:' + port)
 const clients = new Set()
@@ -127,6 +128,8 @@ const server = http.createServer((req, res) =>
   }),
 )
 const config = { root, logLevel: 'warn' }
+const { build, createServer: viteServer } =
+  dev || !process.argv.includes('--built') ? await import('vite') : {}
 const vite = dev
   ? await viteServer({
       ...config,
@@ -209,7 +212,7 @@ async function handle(req, res) {
     }
     if (url.pathname === '/api/diff') return send({ diff: await project.patch(url.searchParams.get('ref')) })
     if (
-      ['/api/action', '/api/projects', '/api/playtest'].includes(url.pathname) &&
+      ['/api/action', '/api/projects', '/api/playtest', '/api/login'].includes(url.pathname) &&
       req.method === 'POST' &&
       req.headers['content-type'] === 'application/json'
     ) {
@@ -221,7 +224,19 @@ async function handle(req, res) {
         raw += chunk
         if (raw.length > limit) throw Error('请求过长')
       }
-      const body = JSON.parse(raw)
+      let body
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        throw Error('请求格式有误')
+      }
+      if (url.pathname === '/api/login') {
+        if (body.type === 'cancel') return send(login.check(body.ticket, true))
+        if (body.type === 'check') return send(login.check(body.ticket))
+        if (body.type !== 'start' || body.projectId !== project.info.id || studio.client)
+          throw Error('请先断开当前会话，再登录。')
+        return send(await login.start(root))
+      }
       if (body.projectId !== project.info.id) throw Error('项目已切换，请刷新后重试')
       if (feedback !== (body.type === 'playtest')) throw Error('请求类型不匹配')
       if (url.pathname === '/api/projects') {
@@ -278,6 +293,11 @@ async function handle(req, res) {
   try {
     const content = await readFile(path.join(root, 'dist', file))
     res.setHeader('Content-Type', mime[file.split('.').pop()] || 'application/octet-stream')
+    const voice = Number(process.env.DEVCAST_VOICE_PORT)
+    if (file === 'index.html' && Number.isInteger(voice) && voice > 0 && voice <= 65535)
+      return res.end(
+        content.toString().replace('<head>', '<head><meta name="devcast-voice" content="' + voice + '">'),
+      )
     res.end(content)
   } catch {
     res.writeHead(404).end()
@@ -290,6 +310,7 @@ setInterval(() => {
 server.listen(port, '127.0.0.1', () => console.log('DevCast   http://127.0.0.1:' + port))
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () => {
+    login.close()
     studio.client?.close()
     process.exit(0)
   })

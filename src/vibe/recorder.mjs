@@ -6,7 +6,8 @@ import { strToU8, zipSync } from 'fflate'
 
 const visibleGame = () =>
   [...document.querySelectorAll('iframe[data-playtest]')].find((node) => node.getClientRects().length)
-const voiceUrl = 'http://127.0.0.1:4318'
+const voicePort = globalThis.document?.querySelector('meta[name="devcast-voice"]')?.content || '4318'
+const voiceUrl = 'http://127.0.0.1:' + voicePort
 export async function voiceReady() {
   try {
     const result = await fetch(voiceUrl + '/health', { signal: AbortSignal.timeout(2200), redirect: 'error' })

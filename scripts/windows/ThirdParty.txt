@@ -1,0 +1,16 @@
+DevCast for Windows - third party software and corresponding source
+
+Node.js 22.24.0 https://nodejs.org/dist/v22.24.0/
+Git for Windows MinGit 2.56.1.2 https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2
+Git source and toolchain https://github.com/git-for-windows/git/tree/v2.56.1.windows.2
+https://github.com/git-for-windows/build-extra
+OpenAI Codex 0.177.4 https://github.com/openai/codex/tree/rust-v0.177.4
+Python 3.11.9 https://www.python.org/downloads/release/python-3119/
+Whisper https://github.com/openai/whisper
+Model https://huggingface.co/Systran/faster-whisper-tiny/tree/d90ca5fe260221311c53c58e660288d3deb8d356
+Faster Whisper https://github.com/SYSTRAN/faster-whisper
+PyAV https://github.com/PyAV-Org/PyAV and FFmpeg https://ffmpeg.org/
+Python packages https://pypi.org/ (versions and license information in runtime/python/Lib/*.dist-info)
+Playwright, saxes, xmlchars and dependencies are included under node_modules.
+Runtime licenses and notices are included in the respective runtime directories.
+Frontend licenses are included in this folder.

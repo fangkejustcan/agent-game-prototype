@@ -1,4 +1,5 @@
 import { loadHostSkill, planText } from './director.mjs'
+import { keyOptions, keyHome } from './credentials.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
@@ -43,13 +44,30 @@ export class Codex {
     this.running = {}
   }
 
-  async initialize(cwd) {
+  async initialize(cwd, credentials) {
     const win = process.platform === 'win32'
+    const exe = process.env.DEVCAST_CODEX
+    const env = { ...process.env }
+    let session
+    if (credentials) {
+      session = await keyHome(credentials.base)
+      cwd = env.CODEX_HOME = session.home
+      delete env.OPENAI_API_KEY
+      delete env.OPENAI_BASE_URL
+      delete env.CODEX_API_KEY
+      this.keyMode = true
+      this.customModel = credentials.model
+    }
     const child = (this.child = spawn(
-      win ? 'cmd.exe' : 'codex',
-      win ? ['/d', '/s', '/c', 'codex.cmd app-server'] : ['app-server'],
-      { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
+      exe || (win ? 'cmd.exe' : 'codex'),
+      !exe && win ? ['/d', '/s', '/c', 'codex.cmd app-server'] : ['app-server'],
+      { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
     ))
+    if (session) {
+      // On Windows a helper may keep stdio handles open after the CLI exits.
+      child.once('exit', session.cleanup)
+      child.once('error', session.cleanup)
+    }
     this.lines = createInterface({ input: child.stdout })
     this.lines.on('line', (line) => {
       let msg
@@ -64,8 +82,18 @@ export class Codex {
     child.stdin.on('error', () => {})
     child.once('error', () => this.lost('无法运行 Codex CLI，请检查安装及 PATH'))
     child.once('exit', () => this.lost('Codex CLI 已退出'))
-    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.1.0' } })
+    await this.request('initialize', { clientInfo: { name: 'devcast', version: '0.2.0' } })
     this.send({ method: 'initialized', params: {} })
+    if (credentials) {
+      const { config } = await this.request('config/read', { includeLayers: false })
+      if (
+        config.cli_auth_credentials_store !== 'ephemeral' ||
+        config.model_provider !== 'devcast' ||
+        config.model_providers?.devcast?.base_url !== credentials.base
+      )
+        throw Error('无法启用临时 API Key，请升级 Codex CLI 或重新安装 DevCast。')
+      await this.request('account/login/start', { type: 'apiKey', apiKey: credentials.key })
+    }
   }
 
   // Inspect the installed provider without creating threads or starting a turn.
@@ -73,7 +101,8 @@ export class Codex {
     const client = new Codex(() => {})
     try {
       await client.initialize(cwd)
-      return await client.models()
+      const { account, requiresOpenaiAuth } = await client.request('account/read', { refreshToken: false })
+      return { ...(await client.models()), signedIn: !!account || requiresOpenaiAuth === false }
     } finally {
       client.close()
     }
@@ -104,27 +133,30 @@ export class Codex {
       if (seen.has(cursor)) break
       seen.add(cursor)
     } while (cursor)
+    if (this.customModel && !models.some((m) => m.id === this.customModel))
+      models.unshift({ id: this.customModel, name: this.customModel, efforts: [], images: true })
     if (!models.length) throw Error('Codex 没有返回可选模型')
     const { config } = await this.request('config/read', { includeLayers: false }).catch(() => ({}))
     const fallback = models.find((m) => m.isDefault) || models[0]
     return {
       models,
       defaults: {
-        model: config?.model || fallback.id,
+        model: this.customModel || config?.model || fallback.id,
         effort: config?.model_reasoning_effort || fallback.effort,
       },
     }
   }
 
-  async connect(dirs, tuning = true) {
+  async connect(dirs, tuning = true, credentials) {
     try {
-      await this.initialize(dirs.engineer)
+      await this.initialize(dirs.engineer, keyOptions(credentials))
       const auth = await this.request('account/read', { refreshToken: false })
       if (!auth.account && auth.requiresOpenaiAuth !== false)
-        throw Error('Codex 尚未登录，请在终端运行 codex login 后重试。Windows 可使用 codex.cmd login。')
+        throw Error('请先点击「登录 ChatGPT」完成授权，或切换到 API Key。')
       for (const role of ['engineer', 'host']) {
         const data = await this.request('thread/start', {
           cwd: dirs[role],
+          ...(this.customModel && { model: this.customModel }),
           developerInstructions: await threadInstructions(role, tuning),
           approvalPolicy: 'never',
           sandbox: role === 'engineer' ? 'workspace-write' : 'read-only',
@@ -162,12 +194,17 @@ export class Codex {
       if (!call) return
       clearTimeout(call.timer)
       this.pending.delete(id)
-      if (error) call.reject(Error(error.message))
+      if (error)
+        call.reject(Error(this.keyMode ? 'Codex 请求失败，请检查 API Key、服务地址和模型。' : error.message))
       else call.resolve(result)
       return
     }
     if (id != null) {
       this.send({ id, error: { code: -32601, message: 'Unsupported interactive request' } })
+      return
+    }
+    if (method === 'account/login/completed') {
+      this.event({ type: 'login', loginId: p.loginId, success: p.success })
       return
     }
     const role = Object.keys(this.threads).find((r) => this.threads[r] === p?.threadId)
@@ -187,7 +224,23 @@ export class Codex {
         delete this.turns[role]
         delete this.running[role]
       }
-      this.event({ type: 'done', role, turn: p.turn })
+      // A provider can echo a rejected bearer token in its error body.
+      const code = p.turn.error?.codexErrorInfo?.httpConnectionFailed?.httpStatusCode
+      const authRejected = code === 401 || code === 403
+      if ((this.keyMode || authRejected) && p.turn.status === 'failed') {
+        const hint =
+          code === 401 || code === 403
+            ? 'API Key 无效或没有权限'
+            : code === 429
+              ? '请求过多或额度不足'
+              : '请求失败，请检查网络、模型和服务地址是否支持 Responses API'
+        this.event({
+          type: 'done',
+          role,
+          authRejected,
+          turn: { id: p.turn.id, status: 'failed', error: { message: hint + '。可断开后重新连接。' } },
+        })
+      } else this.event({ type: 'done', role, turn: p.turn })
     }
     if (method === 'item/agentMessage/delta') this.event({ type: 'delta', role, id: p.itemId, text: p.delta })
     if (method === 'item/completed' && p.item.type === 'agentMessage')

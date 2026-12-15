@@ -1,4 +1,4 @@
-"""Loopback-only, offline Whisper transcription for Vibe Iter."""
+"""Loopback-only, offline Whisper transcription for DevCast."""
 import argparse
 import io
 import json
@@ -29,8 +29,9 @@ model = None
 model_name = "small"
 model_error = ""
 lock = threading.Lock()
-clips = ROOT / ".local" / "voice-clips"
-sessions = ROOT / ".local" / "sessions"
+storage = Path(os.environ.get("DEVCAST_VOICE_HOME", ROOT / ".local"))
+clips = storage / "voice-clips"
+sessions = storage / "sessions"
 jobs = set()
 jobs_lock = threading.Lock()
 

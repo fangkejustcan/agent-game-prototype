@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile, readdir, lstat, cp, realpath } from 'node:f
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+const git = process.env.DEVCAST_GIT || 'git'
 const run = promisify(execFile)
 export const root = fileURLToPath(new URL('../', import.meta.url))
 export const roles = ['engineer', 'host']
@@ -85,7 +86,7 @@ export class Project {
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' },
     }
     const { stdout } = await run(
-      'git',
+      git,
       [
         ...this.gitLocation(role),
         '-c',
@@ -168,7 +169,7 @@ export class Project {
         await cp(path.join(root, 'game'), dir, { recursive: true, errorOnExist: true, force: false })
     } else {
       // Keep snapshots outside the selected folder. Its own index and branch stay untouched.
-      await run('git', ['init', '--bare', '-b', 'engineer', this.store], { windowsHide: true })
+      await run(git, ['init', '--bare', '-b', 'engineer', this.store], { windowsHide: true })
       await this.git('engineer', 'config', 'core.bare', 'false')
       await this.git('engineer', 'config', 'extensions.worktreeConfig', 'true')
       await this.git('engineer', 'config', '--worktree', 'core.worktree', dir)
@@ -355,7 +356,7 @@ export class Project {
     if (ref === 'working') return this.readFile('engineer', file)
     const key = ref + ':' + file
     if (!this.cache.has(key)) {
-      const { stdout } = await run('git', [...this.gitLocation('engineer'), 'show', key], {
+      const { stdout } = await run(git, [...this.gitLocation('engineer'), 'show', key], {
         cwd: this.dirs.engineer,
         windowsHide: true,
         encoding: 'buffer',

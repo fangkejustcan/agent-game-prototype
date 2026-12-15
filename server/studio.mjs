@@ -178,6 +178,7 @@ export class Studio {
       defaults: this.client?.defaults,
       playableBuild: this.playableBuild,
       connected: this.connected,
+      keyMode: !!this.client?.keyMode,
       reels: this.reels.list(),
       visualHost: {
         skill: visualSkill,
@@ -231,11 +232,14 @@ export class Studio {
     const request = this.connected ? this.client.models() : Codex.inspectModels(this.project.dirs.engineer)
     this.catalogRequest = request
     try {
-      this.catalog = await request
-      this.catalogAt = Date.now()
-      return this.catalog
+      const result = await request
+      if (this.catalogRequest === request) {
+        this.catalog = result
+        this.catalogAt = Date.now()
+      }
+      return result
     } finally {
-      this.catalogRequest = null
+      if (this.catalogRequest === request) this.catalogRequest = null
     }
   }
 
@@ -247,16 +251,17 @@ export class Studio {
     this.preferences = next
   }
 
-  async connect(Client = Codex) {
+  async connect(Client = Codex, credentials) {
     if (this.client) throw Error('Codex 正在连接或已连接')
     const client = new Client((e) => {
       if (this.client === client) this.handle(e).catch((err) => this.failure(err))
     })
     this.client = client
+    this.catalogRequest = null
     try {
-      await client.connect(this.project.dirs, !!this.project.tuning)
+      await client.connect(this.project.dirs, !!this.project.tuning, credentials)
       const hasChoice = roles.some((role) => this.preferences[role].model || this.preferences[role].effort)
-      if (client.models && (!this.catalog || Date.now() - this.catalogAt > 300000)) {
+      if (client.models && (credentials || !this.catalog || Date.now() - this.catalogAt > 300000)) {
         try {
           this.catalog = await client.models()
           this.catalogAt = Date.now()
@@ -288,6 +293,7 @@ export class Studio {
         if (this.connected) this.disconnect('开场导播启动失败，请重新连接 Codex')
         else {
           this.client = null
+          this.catalog = null
           client.close()
         }
       }
@@ -299,6 +305,8 @@ export class Studio {
     clearTimeout(this.narrateTimer)
     this.narrateTimer = null
     this.cancelCaptures()
+    this.catalog = null
+    this.catalogRequest = null
     this.client?.close()
     this.client = null
     this.connected = false
@@ -762,6 +770,14 @@ export class Studio {
     if (type === 'done') {
       this.removePartial(role)
       if (!this.client?.turns[role]) this.busy[role] = false
+      // An opened CLI thread has not yet proven that the provider accepts the key.
+      // Do not replay captured footage against a rejected credential or stop active edits.
+      if (role === 'host' && e.authRejected && !this.busy.engineer && !this.busy.host) {
+        this.disconnect(
+          '登录已失效或 API Key 无权访问此模型。请点「连接 Codex」重新登录，或检查密钥、服务地址和模型。',
+        )
+        return
+      }
       if (role === 'host' && !this.busy.host) {
         this.hostStream = ''
         this.streamTask = null
@@ -1039,7 +1055,7 @@ export class Studio {
         case 'connect':
           if (this.client) throw Error('Codex 正在连接或已连接')
           if (body.preferences) await this.configure(body.preferences)
-          await this.connect()
+          await this.connect(Codex, body.credentials)
           break
         case 'disconnect':
           if (Object.values(this.busy).some(Boolean)) throw Error('请先停止正在执行的任务')

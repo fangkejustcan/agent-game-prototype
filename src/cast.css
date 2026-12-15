@@ -23,6 +23,67 @@
 .dialog.settings {
   width: min(514px, 94vw);
 }
+.connection {
+  padding: 4px 0 10px;
+}
+.auth-modes {
+  display: flex;
+  padding: 3px;
+  background: #141518;
+  border-radius: 9px;
+}
+.auth-modes button {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+  height: 31px;
+  border-radius: 7px;
+}
+.auth-modes button[aria-pressed='true'] {
+  background: #313336;
+  color: var(--ink);
+}
+.auth-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.auth-status a,
+.auth-status button {
+  font-size: 12px;
+  color: var(--green);
+  gap: 5px;
+  min-height: 24px;
+}
+.auth-status button {
+  margin-left: auto;
+}
+.key-fields {
+  display: grid;
+  gap: 10px;
+  padding: 13px 0 5px;
+  font-size: 12px;
+}
+.key-fields input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  background: #141518;
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 9px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.key-fields small {
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 12px;
+}
 .settings .dialog-body {
   padding-bottom: 0;
 }
