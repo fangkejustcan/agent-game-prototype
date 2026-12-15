@@ -13,22 +13,13 @@ import {
   Check,
   LoaderCircle,
   Flag,
-  Gamepad2,
+  ChevronDown,
   Copy,
   Clock3,
   Plus,
 } from 'lucide-react'
-import { IconButton, clock } from '../ui'
-import {
-  closestFrame,
-  feedbackContext,
-  describeEvent,
-  report,
-  duration,
-  id,
-  handoff,
-  selectedNotes,
-} from './context.mjs'
+import { IconButton, clock } from '../Controls'
+import { closestFrame, feedbackContext, report, duration, id, handoff, selectedNotes } from './context.mjs'
 import { saveSession, getSession, listSessions, getAudioBlob, deleteSession } from './database.ts'
 import { Recorder, transcribe, downloadZip, voiceReady } from './recorder.mjs'
 import './playtest.css'
@@ -43,10 +34,12 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
   const [url, audio] = useState('')
   const [inspect, setInspect] = useState(null)
   const [confirm, ask] = useState(false)
+  const [review, showReview] = useState(false)
   const [, update] = useReducer((n) => n + 1, 0)
   const recorder = useRef(null),
     job = useRef(null),
     release = useRef(null),
+    content = useRef(null),
     audioPlayer = useRef(null)
   const active = session?.status === 'recording'
   const refresh = async () =>
@@ -129,7 +122,8 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
         await engine.start(mic)
         if (engine.abort.signal.aborted) return
         choose(next)
-        onRecording(true)
+        onRecording(mic ? 'mic' : 'game')
+        showReview(false)
         engine.game?.focus()
       } catch (e) {
         release.current?.()
@@ -164,6 +158,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       } finally {
         release.current?.()
         onRecording(false)
+        showReview(true)
         update()
       }
       if (session.audio?.bytes) await recognize(session)
@@ -185,7 +180,13 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
         save()
       }
       setInspect(null)
-      requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(note?.id)?.focus()))
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const field = document.getElementById(note?.id)
+          field?.focus({ preventScroll: true })
+          field?.scrollIntoView({ block: 'nearest' })
+        }),
+      )
     })
   const send = () =>
     run('发送中', async () => {
@@ -212,6 +213,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
         if (item.audio) item.audio.bytes = (await getAudioBlob(item.id)).size
       }
       choose(item)
+      showReview(true)
       setInspect(null)
       ask(false)
     })
@@ -225,15 +227,28 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
     }
     window.addEventListener('keydown', shortcut)
     window.addEventListener('devcast:playtest-stop', stop)
+    window.addEventListener('devcast:playtest-mark', marker)
     return () => {
       window.removeEventListener('keydown', shortcut)
       window.removeEventListener('devcast:playtest-stop', stop)
+      window.removeEventListener('devcast:playtest-mark', marker)
     }
   })
+  // The send action appears as soon as the first note has text. Keep the
+  // editor in view when the action bar or the mobile keyboard grows.
+  useEffect(() => {
+    const body = content.current
+    if (!body || !visible) return
+    const observer = new ResizeObserver(() => {
+      const field = body.querySelector('textarea:focus')
+      field?.scrollIntoView({ block: 'nearest' })
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [visible, session?.id])
   if (!visible) return null
   const actions = session ? selectedNotes(session) : []
   const frame = inspect || session?.frames.at(-1)
-  const last = session?.events.filter((e) => e.type !== 'pointermove').slice(-4)
   const warning = issue && (
     <div className="vt-warning" role="status">
       {issue}
@@ -244,61 +259,45 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
       {!session ? (
         <div className="vt-body">
           <div className="vt-intro">
-            <div className="row">
-              <span className="vt-brand">
-                <Gamepad2 size={18} />
-                Vibe Iter
-              </span>
-              <span className="spacer" />
-              <code>{s.history[0].sha.slice(0, 8)}</code>
-            </div>
-            <h2>边玩边说，交给 Codex 改</h2>
-            <p>在游戏里试一试。遇到不顺手的地方，点「标记此刻」或直接说出想法。</p>
+            <h2>记录试玩</h2>
+            <p>
+              边玩边标记想改的地方。截图和操作保存在本机，选中并发送后，工程会收到反馈，解说会在直播中展示。
+            </p>
             <button
               className={'vt-mic ' + (mic ? 'enabled' : '')}
               onClick={() => toggleMic(!mic)}
               aria-pressed={mic}
               aria-label="录制麦克风"
             >
-              {mic ? <Mic size={19} /> : <MicOff size={19} />}
+              {mic ? <Mic size={17} /> : <MicOff size={17} />}
               <span>
                 录制麦克风
-                <small>
-                  {mic
-                    ? available
-                      ? '可边玩边转录，结束后自动补齐'
-                      : '本机转录未就绪，仍可回听'
-                    : '仅记录游戏操作与画面'}
-                </small>
+                {mic && <small>{available ? '可在本机转成文字' : '本机转录未就绪，可回听录音'}</small>}
               </span>
               <span className="spacer" />
-              <i className="switch" aria-checked={mic}>
+              <i className="switch" aria-hidden="true" data-on={mic}>
                 <b />
               </i>
             </button>
             <button className="vt-primary" onClick={start} disabled={!!busy || !s.preview}>
-              <Play size={16} fill="currentColor" />
+              <Play size={15} fill="currentColor" />
               {busy || (s.preview ? '开始试玩' : '等待游戏入口')}
             </button>
-            <p className="vt-hint">
-              记录保存在本机。只有点击发送，选中的反馈、操作与截图才会交给双 Codex 并出现在直播里。
-            </p>
           </div>
           {warning}
-          <div className="row vt-history">
-            <History size={16} />
-            试玩历史
-            <span className="spacer" />
-            <code>{history.length}</code>
-          </div>
-          {!history.length && <p className="vt-empty">还没有试玩记录</p>}
+          {!!history.length && (
+            <div className="row vt-history">
+              <History size={15} />
+              试玩历史
+            </div>
+          )}
           {history.map((row) => (
             <button className="vt-row" key={row.id} disabled={!!busy} onClick={() => load(row)}>
-              <Clock3 size={17} />
+              <Clock3 size={16} />
               <span>
                 {new Date(row.startedAt).toLocaleDateString()}　{clock(row.startedAt)}
                 <small>
-                  {row.notes.length} 条意见 · {row.frameCount} 次采样{row.audio ? ' · 有录音' : ''}
+                  {row.notes.length} 条意见{row.audio ? ' · 有录音' : ''}
                 </small>
               </span>
               <span className="spacer" />
@@ -355,7 +354,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
               </>
             )}
           </div>
-          <div className="vt-body">
+          <div className="vt-body" ref={content}>
             {confirm && (
               <div className="vt-warning row">
                 <span>删除浏览器中的这场记录？{session.audio && '本机转录服务保存的副本会保留。'}</span>
@@ -373,15 +372,6 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                 <button onClick={() => ask(false)}>取消</button>
               </div>
             )}
-            <div className="vt-stats row">
-              <span>
-                <Camera size={14} />
-                {session.frames.filter((f) => f.screenshot).length} 张
-              </span>
-              <span>{session.events.length} 次操作</span>
-              <span className="spacer" />
-              <code>{(frame?.version || session.head).slice(0, 12)}</code>
-            </div>
             {session.lastSentHead && !(active && tryLatest) && (
               <div className="vt-result" role="status">
                 {s.busy.engineer
@@ -393,38 +383,63 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                       : '反馈已送达，详情见直播解说'}
               </div>
             )}
-            {frame?.screenshot ? (
-              <div className="vt-shot">
-                <img alt="试玩画面" src={frame.screenshot} />
-                <code>{duration(frame.at - session.startedAt)}</code>
-              </div>
-            ) : (
-              <div className="vt-preview">{!frame ? '等待游戏画面' : '当前画面无法读取，已保留操作记录'}</div>
-            )}
-            {session.frames.length > 1 && (
-              <input
-                className="vt-range"
-                aria-label="浏览采样画面"
-                type="range"
-                min={0}
-                max={session.frames.length - 1}
-                value={session.frames.indexOf(frame)}
-                onChange={(e) => setInspect(session.frames[+e.target.value])}
-              />
-            )}
-            <div className="vt-actions">
-              {inspect ? (
-                <button onClick={() => setInspect(null)}>返回最新画面</button>
+            <button
+              className="vt-summary"
+              aria-label="查看采样画面"
+              aria-expanded={review}
+              onClick={() => {
+                showReview(!review)
+                setInspect(null)
+              }}
+            >
+              {frame?.screenshot && !review ? (
+                <img src={frame.screenshot} alt="最新采样" />
               ) : (
-                last.map((e) => describeEvent(e)).join('　') || '等待游戏操作'
+                <Camera size={15} />
               )}
-            </div>
+              <span>
+                {session.frames.filter((f) => f.screenshot).length} 张截图 · {session.events.length} 次操作
+              </span>
+              <span className="spacer" />
+              <ChevronDown size={15} />
+            </button>
+            {review && (
+              <div className="vt-review">
+                {frame?.screenshot ? (
+                  <div className="vt-shot">
+                    <img alt="试玩画面" src={frame.screenshot} />
+                    <code>{duration(frame.at - session.startedAt)}</code>
+                  </div>
+                ) : (
+                  <div className="vt-preview">
+                    {!frame ? '等待游戏画面' : '当前画面无法读取，已保留操作记录'}
+                  </div>
+                )}
+                {session.frames.length > 1 && (
+                  <input
+                    className="vt-range"
+                    aria-label="浏览采样画面"
+                    type="range"
+                    min={0}
+                    max={session.frames.length - 1}
+                    value={session.frames.indexOf(frame)}
+                    onChange={(e) => setInspect(session.frames[+e.target.value])}
+                  />
+                )}
+                <div className="vt-actions">
+                  <code>{(frame?.version || session.head).slice(0, 12)}</code>
+                  {inspect ? (
+                    <button onClick={() => setInspect(null)}>返回最新画面</button>
+                  ) : (
+                    session.frames.length > 1 && '拖动查看采样画面'
+                  )}
+                </div>
+              </div>
+            )}
             {active && session.audio && (
               <p className="vt-sound">
                 <Mic size={15} />
-                {session.audio.bytes
-                  ? '已录音 ' + Math.round(session.audio.bytes / 1024) + ' KB'
-                  : '等待麦克风数据'}
+                {session.audio.bytes ? '正在录音' : '等待麦克风数据'}
                 <button
                   className="vt-link"
                   disabled={!!busy || !session.audio.bytes}
@@ -452,16 +467,18 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
               </>
             )}
             {warning}
-            <div className="row vt-history">
-              <Flag size={15} />
-              试玩意见
-              <span className="spacer" />
-              <small>{session.notes.length} 条</small>
-            </div>
+            {!!session.notes.length && (
+              <div className="row vt-history">
+                <Flag size={15} />
+                试玩意见
+                <span className="spacer" />
+                <small>{session.notes.length} 条</small>
+              </div>
+            )}
             {!session.notes.length && (
               <p className="vt-empty">
                 {active
-                  ? '在游戏中操作后标记此刻，保留刚才的画面和按键。'
+                  ? '想改哪里？点「标记此刻」保留画面，写下你的意见。'
                   : '拖动时间条找到想改的画面，添加反馈。'}
               </p>
             )}
@@ -493,33 +510,50 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                       <button
                         onClick={() => {
                           setInspect(photo)
+                          showReview(true)
                           if (audioPlayer.current)
                             audioPlayer.current.currentTime = Math.max(
                               0,
                               (n.at - session.audio.startedAt) / 1000,
                             )
-                          document.querySelector('.vt-body')?.scrollTo({ top: 0, behavior: 'smooth' })
+                          content.current?.scrollTo({ top: 0, behavior: 'smooth' })
                         }}
                       >
                         <code>{duration(n.at - session.startedAt)}</code>
                         {n.source === 'voice' ? '语音' : '标记'}
                       </button>
                       <span className="spacer" />
-                      {photo?.screenshot && <img src={photo.screenshot} alt="关联画面" />}
+                      {photo?.screenshot && (
+                        <button
+                          className="note-shot"
+                          aria-label="查看关联画面"
+                          onClick={() => {
+                            setInspect(photo)
+                            showReview(true)
+                            content.current?.scrollTo({ top: 0, behavior: 'smooth' })
+                          }}
+                        >
+                          <img src={photo.screenshot} alt="关联画面" />
+                        </button>
+                      )}
                     </div>
-                    <textarea
-                      id={n.id}
-                      disabled={n.sent || !!busy}
-                      aria-label="试玩意见"
-                      maxLength={1600}
-                      value={n.text}
-                      placeholder="这里希望怎么改？"
-                      onChange={(e) => {
-                        n.text = e.target.value
-                        n.edited = true
-                        save()
-                      }}
-                    />
+                    {n.sent ? (
+                      <div className="sent-note">{n.text}</div>
+                    ) : (
+                      <textarea
+                        id={n.id}
+                        disabled={n.sent || !!busy}
+                        aria-label="试玩意见"
+                        maxLength={1600}
+                        value={n.text}
+                        placeholder="这里希望怎么改？"
+                        onChange={(e) => {
+                          n.text = e.target.value
+                          n.edited = true
+                          save()
+                        }}
+                      />
+                    )}
                     <details>
                       <summary>附近操作</summary>
                       <p>{feedbackContext(session, n) || '没有附近的操作'}</p>
@@ -538,8 +572,7 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                   tryLatest()
                 }}
               >
-                {s.trees[0].dirty ? '加载最新改动' : '试玩新版 · ' + s.history[0].sha.slice(0, 8)}{' '}
-                <small>会重载游戏，继续记录</small>
+                {s.trees[0].dirty ? '加载最新改动' : '试玩新版'} <small>会重载游戏，继续记录</small>
               </button>
             )}
             {busy && (
@@ -553,20 +586,28 @@ export default function Playtest({ s, visible, enterGame, act, notify, open, try
                 )}
               </div>
             )}
-            <button className="vt-mark" disabled={!!busy} onClick={marker}>
+            <button
+              className={actions.length ? 'vt-mark' : 'vt-mark primary'}
+              disabled={!!busy}
+              onClick={marker}
+            >
               {active ? <Flag size={16} /> : <Plus size={16} />}
               {active ? '标记此刻' : '添加反馈'}
             </button>
-            <button
-              className="vt-primary"
-              disabled={!!busy || !actions.length}
-              onClick={() => (s.connected ? send() : open('settings'))}
-            >
-              <Send size={15} />
-              {s.connected ? '发送给工程 Codex' : '连接 Codex 后发送'}
-              {actions.length ? ' · ' + actions.length : ''}
-            </button>
-            <p>仅发送勾选的文字、附近操作和最多 8 张截图。原音留在本机。</p>
+            {!!actions.length && (
+              <>
+                <button
+                  className="vt-primary"
+                  disabled={!!busy}
+                  onClick={() => (s.connected ? send() : open('settings'))}
+                >
+                  <Send size={15} />
+                  {s.connected ? '发送给工程 Codex' : '连接 Codex 后发送'}
+                  {actions.length ? ' · ' + actions.length : ''}
+                </button>
+                <p>仅发送勾选的意见、附近操作和最多 8 张图。原音留在本机。</p>
+              </>
+            )}
           </div>
         </>
       )}

@@ -85,7 +85,7 @@ export async function downloadZip(session) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([zipSync(data, { level: 0 })], { type: 'application/zip' }))
   link.download =
-    'Vibe-Iter_' +
+    'DevCast_试玩_' +
     projectName.replace(/[^\w\u4e00-\u9fff-]/g, '_') +
     '_' +
     head.slice(0, 8) +

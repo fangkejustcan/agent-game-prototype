@@ -161,9 +161,9 @@ export class Studio {
     this.say(
       'host',
       isSeed
-        ? '小猫现在能跳啦！我把跳跃轨迹画了出来，拖动滑块就能在左侧实时试跳。'
+        ? '小猫现在能跳了。打开跳跃调节器，拖动曲线就能试跳。'
         : '已载入最近的开发进度。可以直接调参，也可以问我代码细节，或让我转交修改需求。',
-      { time: this.started - 31000 },
+      { time: this.started - 31000, ...(isSeed && { panel: 'jump' }) },
     )
   }
 
@@ -515,10 +515,11 @@ export class Studio {
   }
 
   // Only data from the control catalog can become a UI element. No generated scripts.
-  hostCommands(text) {
+  hostCommands(text, message = {}) {
     return text
       .replace(/\[\[(jump|look|move)\]\]/g, (_, tool) => {
         this.panel = tool
+        message.panel = tool
         return ''
       })
       .replace(/\[\[panel:([^|\]\n]{1,16})\|([a-zA-Z, ]+)\]\]/g, (_, title, keys) => {
@@ -526,6 +527,7 @@ export class Studio {
         if (fields.length <= 5 && fields.every((f) => Object.hasOwn(titles, f))) {
           this.custom = { title: title.trim(), fields }
           this.panel = 'custom'
+          message.panel = 'custom'
         }
         return ''
       })
@@ -638,8 +640,8 @@ export class Studio {
           m.text =
             task !== this.drawing || ['repair', 'opening', 'process', 'feedback'].includes(task?.kind)
               ? caption.replace(/\[\[[^\]]*\]\]/g, '').trim()
-              : this.hostCommands(caption)
-          if (!m.text && !m.frame) this.messages = this.messages.filter((v) => v !== m)
+              : this.hostCommands(caption, m)
+          if (!m.text && !m.frame && !m.panel) this.messages = this.messages.filter((v) => v !== m)
         } else m.text = e.text.trim()
         this.streams.delete(e.id)
         if (!m.text && role === 'engineer') m.text = '工程进度已更新。'
@@ -867,7 +869,7 @@ export class Studio {
           p.info.name +
           '」。' +
           (p.preview ? '已找到 index.html，可以在左侧预览。' : '还没有找到静态网页入口。') +
-          '点击上方的「本地演示」连接 Codex 后即可开始开发。',
+          '点击上方的「连接 Codex」即可开始开发。',
       )
     } else if (relay) {
       const patch = parseLocal(s, t)
@@ -905,7 +907,7 @@ export class Studio {
     } else if (/工作树|合并|版本|回放/.test(s)) {
       this.say(
         'host',
-        '下方的版本可以直接试玩。右上角「工作树」能查看双方提交，先把工程拉到解说，再把调好的改动合回工程。',
+        '点「回看」可以试玩历史版本。在「工程」里打开「工作树」，可以拉取工程进度到解说，也可以把调整合回工程。',
       )
     } else if (
       /代码|原理|重力|曲线|为什么|算法|跳|移动|角色|大小|外观|场景|模型|围巾|调节|面板|天空|速度|跑/.test(s)
@@ -926,6 +928,7 @@ export class Studio {
               ((t.speed * t.airtime) / 20).toFixed(1) +
               ' 格，也可以在这里开启二段跳。'
             : '可以先试不同的角色大小、围巾颜色和天空光线。调整只影响预览，应用后才会保存版本。',
+        { panel: this.panel },
       )
     } else if (/进度|哪|做了|现在|刚才/.test(s)) {
       this.say(

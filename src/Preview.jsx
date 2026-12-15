@@ -1,12 +1,8 @@
-import React, { useEffect, useState, useRef } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import {
+  Flag,
   Gamepad2,
-  FolderOpen,
-  Cable,
   RefreshCw,
-  Terminal,
-  CodeXml,
-  GitBranch,
   VolumeX,
   Volume2,
   Pause,
@@ -15,94 +11,133 @@ import {
   Maximize,
   Minimize,
   History,
-  ChevronRight,
   Radio,
-  X,
+  PenTool,
   LoaderCircle,
-  FileCode2,
-  GitCommitHorizontal,
+  Eye,
+  EyeOff,
+  ChevronLeft,
+  ChevronRight,
+  Keyboard,
+  ArrowLeft,
 } from 'lucide-react'
-import { IconButton, Thumbnail, clock, Avatar } from './ui'
+import { IconButton, GameFrame, clock } from './Controls'
+import { liveFrame, mediaVersion, mediaUrl, imageSource, onAir } from './broadcast.mjs'
+import { Storyboard, ReelPlayer, reelType } from './Broadcast.jsx'
 
-import { broadcastFrames, mediaVersion } from './broadcast.mjs'
-import { Broadcast, FrameStrip } from './Broadcast.jsx'
-const tabs = [
-  ['play', '游戏预览', Gamepad2],
-  ['diff', '代码变更', CodeXml],
-  ['logs', '工程日志', Terminal],
-]
-export function diffFiles(diff = '') {
-  return diff
-    .split(/^diff --git /m)
-    .slice(1)
-    .map((part) => {
-      const file = part.split('\n')[0].split(' b/').pop()
-      const lines = part
-        .split('\n')
-        .slice(1)
-        .filter((l) => !/^(index |--- |\+\+\+ )/.test(l))
-      return {
-        file,
-        lines,
-        added: lines.filter((l) => l.startsWith('+')).length,
-        deleted: lines.filter((l) => l.startsWith('-')).length,
-      }
-    })
-}
-export function Stats({ file }) {
+function Empty({ s, drawing, open, compose, history, back }) {
+  const preparing =
+    drawing === 'opening' ? '解说正在准备开场画面' : drawing === 'repair' ? '解说正在补画' : '解说正在绘制'
   return (
-    <span className="stats">
-      <span>+{file.added}</span>
-      <span>−{file.deleted}</span>
-    </span>
-  )
-}
-function Diff({ diff }) {
-  const files = diffFiles(diff)
-  return (
-    <div className="diff-view">
-      {files.length === 0 ? (
-        <p>当前版本没有可显示的文本差异</p>
-      ) : (
-        files.map((f) => (
-          <details key={f.file} open>
-            <summary>
-              <FileCode2 size={17} />
-              {f.file}
-              <Stats file={f} />
-            </summary>
-            <pre>
-              {f.lines.map((l, i) => (
-                <div
-                  key={i}
-                  className={
-                    l[0] === '+' ? 'add' : l[0] === '-' ? 'remove' : l.startsWith('@@') ? 'hunk' : ''
-                  }
-                >
-                  {l || ' '}
-                </div>
-              ))}
-            </pre>
-          </details>
-        ))
+    <div className={'draw-wait ' + (!s.connected ? 'blank-preview' : '')} role="status">
+      {drawing ? <PenTool size={26} /> : <Gamepad2 size={30} />}
+      <h2>
+        {history
+          ? '这个版本没有游戏入口'
+          : drawing
+            ? preparing
+            : s.connected
+              ? '等待工程画面'
+              : s.project.name}
+      </h2>
+      <p>
+        {history
+          ? '可在工程中查看代码变更。'
+          : drawing
+            ? '实机或素材就绪时会自动展示。'
+            : s.connected
+              ? '描述玩法，让工程开始制作。'
+              : '连接 Codex 或在项目中添加 index.html。'}
+      </p>
+      {!drawing && (
+        <button className="outline" onClick={history ? back : s.connected ? compose : () => open('settings')}>
+          {history ? '返回最新版本' : s.connected ? '描述你的游戏' : '开始开发'}
+        </button>
       )}
     </div>
   )
 }
-function Game({ game, s, version, trial, playtestBuild, notify, embedded = false, hidden = false }) {
+
+// A single iframe is shared by live direction and interactive play. Browsing
+// images, inspecting changes and switching side panels keep the running game.
+export default function Preview({
+  state: s,
+  pin,
+  select,
+  notify,
+  open,
+  game,
+  trial,
+  playtestBuild,
+  frames,
+  compose,
+  review,
+  feedbackVisible,
+  mark,
+}) {
+  const player = useRef(null)
+  const [finished, finish] = useState(null)
+  const [marks, showMarks] = useState(true)
+  const [bad, setBad] = useState([])
+  const liveVersion = mediaVersion(s)
+  const head = s.history[0].sha
+  const assets = (s.assets || []).filter((path) => !bad.includes(liveVersion + path))
+  const available = s.connected
+  const latest = onAir(frames, finished)
+  const pinned = pin && (frames.find((m) => m.id === pin) || frames.findLast((m) => m.frame.reel === pin))
+  const picked = pin?.startsWith('asset:') && assets.find((f) => 'asset:' + f === pin)
+  const historical = pin?.startsWith('version:') && s.history.find((v) => 'version:' + v.sha === pin)
+  const manualGame = pin === 'game' && !!(s.preview || playtestBuild)
+  const following = !pinned && !picked && !historical && !manualGame
+  const fallback = following && s.preview && latest?.frame.reel && finished === latest.id
+  const frame = playtestBuild
+    ? { source: 'game', title: s.project.name }
+    : historical
+      ? historical.preview
+        ? { source: 'game', title: historical.title, version: historical.sha }
+        : null
+      : picked
+        ? { source: 'asset', asset: picked, title: picked.split('/').pop() }
+        : manualGame || fallback
+          ? { source: 'game', title: s.project.name }
+          : pinned?.frame || liveFrame(s, available ? latest?.frame : null, assets)
+  const isGame = frame?.source === 'game'
+  const reel = frame?.reel && s.reels?.find((r) => r.id === frame.reel)
+  const refVersion = frame?.version || liveVersion
+  const saved = s.history.find((v) => v.sha === refVersion)
+  const stale = !reel && frame?.source && refVersion !== liveVersion && !saved
+  const hidden = !isGame || !!stale
+  const version = isGame && saved ? saved.sha : head
+  const current = version === head && !historical && !(pinned && saved && s.trees[0].dirty)
+  const overlay = !stale && frame?.source && imageSource(frame.svg)
+  const drawing = s.busy.host && (s.visualHost?.phase || 'progress')
+  const back = () => select(null)
+  const selected = pinned || (latest?.frame === frame ? latest : null)
+  const focusGame = () => select('game')
+  const pinCurrent = () =>
+    select(reel?.id || selected?.id || (isGame ? 'game' : frame?.asset ? 'asset:' + frame.asset : null))
+  const index = frames.indexOf(pinned)
+  const isPast = !!(historical || (pinned && isGame && !current))
+  const canReview = !!(
+    frames.length ||
+    assets.length ||
+    (!playtestBuild && (s.preview || s.history.length > 1))
+  )
+  const held = !!(pinned || picked)
+  const title = stale
+    ? '画面已更新'
+    : reel && frame.title === reel.title
+      ? reelType[reel.kind] || frame.title
+      : frame?.title
   const [muted, mute] = useState(true)
   const [paused, pause] = useState(false)
   const [full, expand] = useState(false)
   const [loadedKey, ready] = useState('')
   const [reload, refresh] = useState(0)
-  const player = useRef(null)
   const gameFrame = useRef(null)
   const post = (type, props) => gameFrame.current?.contentWindow?.postMessage({ type, ...props }, '*')
-  const current = version === s.history[0].sha
-  const hold = current && playtestBuild
-  const live = mediaVersion(s)
-  const showing = current ? hold?.version || live : version
-  const prefs = current && s.tuning ? (showing === live ? trial : hold.trial) : undefined
+  const showing = playtestBuild?.version || (current ? liveVersion : version)
+  const prefs = playtestBuild ? playtestBuild.trial : current && s.tuning ? trial : undefined
   const ref = showing.startsWith('working-') ? 'working' : showing
   const url =
     '/play/' +
@@ -118,10 +153,10 @@ function Game({ game, s, version, trial, playtestBuild, notify, embedded = false
   const control = () => post('control', { muted, paused: paused || hidden, prefs })
   useEffect(() => {
     pause(false)
-  }, [url])
+  }, [frameKey])
   useEffect(() => {
     control()
-  }, [muted, paused, prefs, loaded, hidden])
+  }, [muted, paused, JSON.stringify(prefs), loaded, hidden, frameKey])
   useEffect(() => {
     game.current = {
       test(prefs) {
@@ -135,18 +170,17 @@ function Game({ game, s, version, trial, playtestBuild, notify, embedded = false
     }
     const keys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'KeyA', 'KeyD', 'KeyW', 'Space', 'KeyR'])
     function key(e) {
-      if (!s.tuning || hidden) return
+      if (!s.tuning || hidden || !gameFrame.current || e.defaultPrevented) return
       if (
         !keys.has(e.code) ||
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
         e.target.closest?.('input,select,textarea,dialog,[contenteditable=true]') ||
-        document.querySelector('dialog[open]')
+        document.querySelector('dialog[open], .project-pop')
       )
         return
-      if (e.code === 'Space' && e.target.matches?.('button:focus-visible') && !e.target.closest('.player'))
-        return
+      if (e.code === 'Space' && e.target.matches?.('button:focus-visible')) return
       e.preventDefault()
       post('key', { code: e.code, down: e.type === 'keydown' })
       if (!e.repeat)
@@ -174,263 +208,241 @@ function Game({ game, s, version, trial, playtestBuild, notify, embedded = false
       window.removeEventListener('message', receive)
       document.removeEventListener('fullscreenchange', fullscreen)
     }
-  }, [hidden, frameKey])
+  }, [hidden, frameKey, !!s.tuning])
+
   const fullscreen = async () => {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen()
+      if (full) await document.exitFullscreen()
       else await player.current.requestFullscreen()
     } catch {
-      notify('浏览器不支持全屏')
+      notify('浏览器暂不支持全屏')
     }
   }
-  const content = (
-    <>
-      <iframe
-        key={frameKey}
-        ref={gameFrame}
-        data-playtest={showing}
-        data-head={hold?.head || version}
-        data-prefs={prefs ? JSON.stringify(prefs) : undefined}
-        title={s.project.name + (embedded ? ' 直播实机' : ' 游戏')}
-        sandbox="allow-scripts"
-        src={url}
-        onLoad={() => {
-          ready(frameKey)
-          control()
-        }}
-      />
-      {!loaded && !embedded && (
-        <div className="loading">
-          <LoaderCircle className="spin" />
-        </div>
-      )}
-      {paused && (
-        <button className="resume" onClick={() => pause(false)} aria-label="继续试玩">
-          <Play fill="currentColor" />
-        </button>
-      )}
-    </>
-  )
-  if (embedded)
-    return (
-      <div className="live-game" hidden={hidden}>
-        {content}
-      </div>
+  const showGallery = async () => {
+    if (full) await document.exitFullscreen().catch(() => {})
+    review(
+      historical
+        ? 'versions'
+        : picked
+          ? 'assets'
+          : frames.length
+            ? 'frames'
+            : assets.length && (!s.preview || playtestBuild)
+              ? 'assets'
+              : 'versions',
     )
-  return (
-    <section className="player" ref={player}>
-      <div className="screen">{content}</div>
-      <div className="controls">
-        {!s.tuning ? (
-          <>
-            <IconButton label="重新加载预览" onClick={() => refresh((n) => n + 1)}>
-              <RefreshCw />
-            </IconButton>
-            <code>index.html</code>
-          </>
-        ) : (
-          <>
-            <IconButton label={paused ? '继续' : '暂停'} onClick={() => pause(!paused)}>
-              {paused ? (
-                <Play fill="currentColor" />
-              ) : (
-                <Pause size={17} fill="currentColor" strokeWidth={3} />
-              )}
-            </IconButton>
-            <IconButton label="重新开始" onClick={() => game.current.reset()}>
-              <RotateCcw />
-            </IconButton>
-            <IconButton label={muted ? '开启游戏声音' : '静音'} onClick={() => mute(!muted)}>
-              {muted ? <VolumeX /> : <Volume2 />}
-            </IconButton>
-            <div className="hints">
-              <kbd>A</kbd>
-              <kbd>D</kbd> 移动 <kbd className="space-key">Space</kbd> 跳跃
-            </div>
-          </>
-        )}
-        <div className="spacer" />
-        <IconButton label={full ? '退出全屏' : '全屏试玩'} onClick={fullscreen}>
-          {full ? <Minimize /> : <Maximize />}
-        </IconButton>
-      </div>
-    </section>
-  )
-}
-
-export default function Preview({
-  state: s,
-  selected,
-  choose,
-  tab,
-  setTab,
-  open,
-  game,
-  trial,
-  playtestBuild,
-  notify,
-  pin,
-  select,
-}) {
-  const current = selected === s.history[0].sha
-  const frames = broadcastFrames(s)
-  const hasFrames = frames.length > 0
-  const showVisual = s.connected || hasFrames
-  const visual = showVisual && tab === 'visual'
-  const drawing = s.busy.host && (s.visualHost?.phase || 'progress')
-  const [data, diff] = useState({})
-  const patch = current ? s.diff : data.sha === selected ? data.diff : ''
-  const selectedVersion = s.history.find((v) => v.sha === selected)
-  useEffect(() => {
-    if (!current)
-      fetch('/api/diff?ref=' + selected)
-        .then((r) => r.json())
-        .then((d) => diff({ ...d, sha: selected }))
-        .catch(() => notify('读取版本失败'))
-  }, [current, selected])
-  const files = diffFiles(patch)
-  let slice = s.history.slice(0, 5).reverse()
-  if (!slice.includes(selectedVersion) && selectedVersion) slice = [selectedVersion, ...slice.slice(1)]
+  }
+  const instructions = async () => {
+    if (full) await document.exitFullscreen().catch(() => {})
+    open('project')
+  }
   return (
     <main>
-      <nav>
-        {showVisual && (
-          <button
-            className={visual ? 'active' : ''}
-            onClick={() => {
-              select(null)
-              choose(s.history[0].sha, 'visual')
-            }}
-          >
-            <Radio size={18} />
-            画面直播
-          </button>
-        )}
-        {tabs.map(([id, title, Icon]) => (
-          <button
-            key={id}
-            aria-label={title}
-            className={!visual && tab === id ? 'active' : ''}
-            onClick={() => setTab(id)}
-          >
-            <Icon size={18} />
-            {title}
-            {id === 'diff' && !!files.length && <small>{files.length}</small>}
-          </button>
-        ))}
-        <div className="spacer" />
-        {current ? (
-          <button className="branch" onClick={() => open('trees')}>
-            <GitBranch size={15} />
-            {s.trees[0].dirty ? 'engineer *' : 'engineer'}
-          </button>
-        ) : (
-          <button className="back" onClick={() => choose(s.history[0].sha, tab)}>
-            <Radio size={16} />
-            返回直播
-          </button>
-        )}
-      </nav>
-      {s.warning && <p className="error">{s.warning}</p>}
-      {visual ? (
-        <Broadcast {...{ s, frames, pin, select, notify, drawing }}>
-          {(hidden, version) => (
-            <Game {...{ game, s, version, trial, playtestBuild, notify, hidden }} embedded />
-          )}
-        </Broadcast>
-      ) : tab === 'play' || tab === 'visual' ? (
-        (current ? !s.preview : selectedVersion?.preview === false) ? (
-          <section className="player blank-player">
-            <div className="screen blank-preview">
-              <div className="empty-mark">
-                <Gamepad2 />
-              </div>
-              <h2>{s.project.name}</h2>
-              <p>
-                项目已就绪。在根目录添加 <code>index.html</code> 后，这里会自动显示游戏。
-              </p>
-              {!s.connected ? (
-                <button className="primary" onClick={() => open('settings')}>
-                  <Cable />
-                  连接 Codex
-                </button>
-              ) : (
-                <button className="primary" onClick={() => document.querySelector('textarea')?.focus()}>
-                  描述你的游戏
+      {s.warning && (
+        <div className="error game-warning" role="alert">
+          {s.warning}
+        </div>
+      )}
+      <section className={'player ' + (available ? 'broadcast' : '')} ref={player}>
+        <div className="screen live-board">
+          {(s.preview || playtestBuild || (isGame && saved?.preview)) && (
+            <div className="live-game" hidden={hidden}>
+              <GameFrame
+                key={frameKey}
+                frameRef={gameFrame}
+                data-playtest={showing}
+                data-head={playtestBuild?.head || version}
+                data-prefs={prefs ? JSON.stringify(prefs) : undefined}
+                title={s.project.name + ' 游戏'}
+                src={url}
+                onLoad={() => {
+                  ready(frameKey)
+                  control()
+                }}
+              />
+              {!loaded && (
+                <div className="loading">
+                  <LoaderCircle className="spin" />
+                </div>
+              )}
+              {paused && (
+                <button className="resume" onClick={() => pause(false)} aria-label="继续试玩">
+                  <Play fill="currentColor" />
                 </button>
               )}
             </div>
-            <div className="controls">
-              <FolderOpen size={16} />
-              <code title={s.trees[0].dir}>{s.trees[0].dir}</code>
+          )}
+          {!frame ? (
+            <Empty {...{ s, drawing, open, compose, history: historical, back }} />
+          ) : reel ? (
+            <ReelPlayer
+              key={
+                pinned && pin !== reel.id
+                  ? pinned.id
+                  : latest?.camera === 'audience' && following
+                    ? latest.id
+                    : reel.id
+              }
+              project={s.project.id}
+              reel={reel}
+              focus={frame.focus}
+              following={following}
+              spotlight={selected?.camera === 'audience'}
+              hold={() => {
+                if (!pinned) select(reel.id)
+              }}
+              finish={() => finish(latest?.id)}
+            />
+          ) : stale ? (
+            <div className="draw-wait">
+              <p>这次预览已经更新。</p>
+              <button className="outline" onClick={back}>
+                返回最新画面
+              </button>
             </div>
-          </section>
-        ) : (
-          <Game {...{ s, version: selected, game, trial, playtestBuild, notify }} />
-        )
-      ) : (
-        <section className="viewer">
-          <div className="viewer-head">
-            <GitCommitHorizontal size={18} />
-            <span>{tab === 'diff' ? selectedVersion?.title : '工作树活动'}</span>
-            <code>
-              {tab === 'diff'
-                ? s.trees[0].dirty && current
-                  ? '未提交'
-                  : selected.slice(0, 8)
-                : s.logs.length + ' 条记录'}
-            </code>
-            <div className="spacer" />
-            <IconButton label="返回游戏" onClick={() => setTab('play')}>
-              <X />
-            </IconButton>
-          </div>
-          {tab === 'diff' ? (
-            <Diff diff={patch} />
+          ) : frame.source === 'asset' ? (
+            <img
+              className="drawn scene-asset"
+              src={mediaUrl(s.project.id, refVersion, frame.asset)}
+              alt={frame.asset}
+              onError={() => {
+                setBad((list) => [...list, liveVersion + frame.asset])
+                back()
+                notify('素材加载失败，已切回可用画面')
+              }}
+            />
           ) : (
-            <div className="logs">
-              {s.logs.map((l) => (
-                <div key={l.id}>
-                  <time>{clock(l.time, true)}</time>
-                  <Avatar role={l.role === 'system' ? 'host' : l.role} />
-                  <span>{l.text}</span>
-                  {l.sha && s.history.some((v) => v.sha === l.sha) && (
-                    <button onClick={() => choose(l.sha, 'diff')}>
-                      {l.sha.slice(0, 7)} <ChevronRight size={16} />
-                    </button>
-                  )}
-                </div>
-              ))}
+            !isGame && <Storyboard frame={frame} />
+          )}
+          {overlay && marks && <img className="annotation" src={overlay} alt="解说标注" draggable={false} />}
+          {frame && !frame.source && (selected?.streaming || (following && drawing)) && (
+            <div className="inking">
+              <PenTool size={13} />
+              绘制中
             </div>
           )}
-        </section>
-      )}
-      {visual && hasFrames ? (
-        <FrameStrip {...{ s, frames, pin, select }} onHistory={() => open('history')} />
-      ) : (
-        <div className="timeline">
-          <div className="timeline-title">
-            <History size={19} />
-            <h2>开发时间线</h2>
-            <span className="spacer" />
-            <button onClick={() => open('history')}>
-              全部版本 <ChevronRight size={15} />
-            </button>
-          </div>
-          <div className="strip">
-            {slice.map((v) => (
-              <Thumbnail
-                projectId={s.project.id}
-                key={v.sha}
-                v={v}
-                current={v === s.history[0]}
-                selected={v.sha === selected}
-                choose={choose}
-              />
-            ))}
-          </div>
         </div>
-      )}
+        {(frame || canReview || isPast) && (
+          <div className="controls">
+            {available && !playtestBuild && frame && (
+              <div className="camera-mode" role="group" aria-label="画面模式">
+                <button
+                  className="follow"
+                  title={following ? '固定当前画面' : '恢复自动导播'}
+                  aria-label={following ? '固定当前画面' : '跟随直播'}
+                  aria-pressed={following}
+                  disabled={following && !frame}
+                  onClick={following ? pinCurrent : back}
+                >
+                  <Radio size={15} />
+                  {held || isPast ? '回到直播' : '直播'}
+                </button>
+                {s.preview && !isPast && (
+                  <button
+                    aria-label="游戏预览"
+                    title="固定游戏画面"
+                    aria-pressed={manualGame}
+                    onClick={focusGame}
+                  >
+                    <Gamepad2 size={16} />
+                    游戏
+                  </button>
+                )}
+              </div>
+            )}
+            {!playtestBuild && (isPast || (!available && held)) && (
+              <button className="back" onClick={isPast && s.preview ? focusGame : back}>
+                <ArrowLeft size={15} />
+                {isPast || !s.preview ? '回到最新' : '返回游戏'}
+              </button>
+            )}
+            {playtestBuild && (full || !feedbackVisible) && (
+              <button
+                className="quick-mark"
+                onClick={() => {
+                  mark()
+                  if (full) document.exitFullscreen().catch(() => {})
+                }}
+              >
+                <Flag size={15} />
+                标记此刻
+              </button>
+            )}
+            {(available || held || isPast) && !playtestBuild && !manualGame && (
+              <strong
+                className="shot-title"
+                title={selected ? clock(selected.time, true) + ' · ' + title : title}
+              >
+                {title}
+              </strong>
+            )}
+            {index >= 0 && frames.length > 1 && !playtestBuild && (
+              <div className="step-actions">
+                <IconButton
+                  label="上一个画面"
+                  disabled={index === 0}
+                  onClick={() => select(frames[index - 1].id)}
+                >
+                  <ChevronLeft />
+                </IconButton>
+                <IconButton
+                  label="下一个画面"
+                  disabled={index === frames.length - 1}
+                  onClick={() => select(frames[index + 1].id)}
+                >
+                  <ChevronRight />
+                </IconButton>
+              </div>
+            )}
+            {isGame && !stale && (
+              <div className="game-actions">
+                {s.tuning ? (
+                  <>
+                    <IconButton label={paused ? '继续' : '暂停'} onClick={() => pause((v) => !v)}>
+                      {paused ? <Play /> : <Pause />}
+                    </IconButton>
+                    <IconButton label="重新开始" onClick={() => game.current.reset()}>
+                      <RotateCcw />
+                    </IconButton>
+                    <IconButton label={muted ? '开启游戏声音' : '静音'} onClick={() => mute((v) => !v)}>
+                      {muted ? <VolumeX /> : <Volume2 />}
+                    </IconButton>
+                    <IconButton label="游戏操作" onClick={instructions}>
+                      <Keyboard />
+                    </IconButton>
+                  </>
+                ) : (
+                  !(playtestBuild && showing !== liveVersion && ref === 'working') && (
+                    <IconButton label="重新加载预览" onClick={() => refresh((n) => n + 1)}>
+                      <RefreshCw />
+                    </IconButton>
+                  )
+                )}
+              </div>
+            )}
+            <span className="spacer" />
+            {overlay && (
+              <IconButton label={marks ? '隐藏标注' : '显示标注'} onClick={() => showMarks(!marks)}>
+                {marks ? <Eye /> : <EyeOff />}
+              </IconButton>
+            )}
+            {canReview && (
+              <button
+                className="review-btn"
+                aria-label="回看"
+                onClick={showGallery}
+                title="直播回放、素材与游戏版本"
+              >
+                <History size={16} />
+                <span>回看</span>
+              </button>
+            )}
+            <IconButton label={full ? '退出全屏' : '全屏'} onClick={fullscreen}>
+              {full ? <Minimize /> : <Maximize />}
+            </IconButton>
+          </div>
+        )}
+      </section>
     </main>
   )
 }

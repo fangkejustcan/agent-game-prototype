@@ -8,13 +8,12 @@ import {
   FolderOpen,
   Gamepad2,
   History,
-  Info,
   LoaderCircle,
   Plus,
-  X,
 } from 'lucide-react'
+import { Modal } from './Controls'
 
-export function Projects({ state: s, open }) {
+export function Projects({ state: s, open, recording }) {
   const [visible, show] = useState(false)
   const wrapper = useRef(null)
   const [error, report] = useState('')
@@ -29,14 +28,18 @@ export function Projects({ state: s, open }) {
       if (!wrapper.current?.contains(e.target)) show(false)
     }
     const key = (e) => {
-      if (e.key === 'Escape') show(false)
+      if (e.key === 'Escape' && wrapper.current?.querySelector('.project-pop')) {
+        show(false)
+        wrapper.current.querySelector('.project-btn')?.focus()
+      }
       if (
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === 'o' &&
         !document.querySelector('dialog[open]')
       ) {
         e.preventDefault()
-        launch('folder')
+        if (recording) show(true)
+        else launch('folder')
       }
     }
     document.addEventListener('pointerdown', click)
@@ -45,7 +48,7 @@ export function Projects({ state: s, open }) {
       document.removeEventListener('pointerdown', click)
       document.removeEventListener('keydown', key)
     }
-  }, [])
+  }, [recording])
   const select = async (p) => {
     if (s.project.id === p.id) {
       show(false)
@@ -63,7 +66,13 @@ export function Projects({ state: s, open }) {
     }
   }
   return (
-    <div className="project-switch" ref={wrapper}>
+    <div
+      className="project-switch"
+      ref={wrapper}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) show(false)
+      }}
+    >
       <button
         className="project-btn"
         title={s.project.path}
@@ -74,19 +83,23 @@ export function Projects({ state: s, open }) {
           report('')
         }}
       >
-        <Folder size={18} />
         <span>{s.project.name}</span>
         <ChevronDown size={15} />
       </button>
       {visible && (
         <section className="project-pop" aria-label="项目菜单">
-          <button onClick={() => launch('folder')}>
+          <button
+            aria-label="打开文件夹"
+            aria-keyshortcuts="Control+o Meta+o"
+            disabled={!!recording}
+            onClick={() => launch('folder')}
+          >
             <FolderOpen />
             打开文件夹
             <span className="spacer" />
-            <kbd>Ctrl O</kbd>
+            <kbd>Ctrl+O</kbd>
           </button>
-          <button onClick={() => launch('create')}>
+          <button disabled={!!recording} onClick={() => launch('create')}>
             <Plus />
             新建项目
           </button>
@@ -101,7 +114,7 @@ export function Projects({ state: s, open }) {
                 className={p.id === s.project.id ? 'chosen' : ''}
                 title={p.path}
                 onClick={() => select(p)}
-                disabled={!!pending}
+                disabled={!!pending || !!recording}
               >
                 <Folder />
                 <span>
@@ -116,35 +129,18 @@ export function Projects({ state: s, open }) {
               </button>
             ))}
           </div>
-          {s.connected && <small className="switch-notice">切换后需要重新连接 Codex</small>}
+          {recording ? (
+            <small className="switch-notice">结束试玩后可切换项目</small>
+          ) : (
+            s.connected && <small className="switch-notice">切换项目会断开当前 Codex 会话</small>
+          )}
           {error && (
             <div role="alert" className="error">
               {error}
             </div>
           )}
-          {s.tuning && (
-            <button className="about" onClick={() => launch('project')}>
-              <Info />
-              游戏操作说明
-            </button>
-          )}
         </section>
       )}
-    </div>
-  )
-}
-
-export function ProjectActions({ open }) {
-  return (
-    <div className="project-actions">
-      <button onClick={() => open('folder')}>
-        <FolderOpen size={16} />
-        打开文件夹
-      </button>
-      <button onClick={() => open('create')}>
-        <Plus size={16} />
-        新建项目
-      </button>
     </div>
   )
 }
@@ -162,7 +158,6 @@ async function manage(projectId, data) {
 
 export function ProjectDialog({ kind, close, state: s }) {
   const create = kind === 'create'
-  const dialog = useRef(null)
   const [name, setName] = useState('')
   const [location, locate] = useState(create ? s.library.parent : '')
   const [template, select] = useState('blank')
@@ -186,7 +181,6 @@ export function ProjectDialog({ kind, close, state: s }) {
     }
   }
   useEffect(() => {
-    dialog.current.showModal()
     if (!create) pick()
   }, [])
   const submit = async (e) => {
@@ -207,42 +201,15 @@ export function ProjectDialog({ kind, close, state: s }) {
     }
   }
   const valid = location.trim() && (!create || name.trim())
-  const dismiss = () => {
-    if (busy !== 'save') close()
-  }
+
   return (
-    <dialog
-      ref={dialog}
-      className="dialog project-dialog"
-      aria-label={title}
-      onClick={(e) => {
-        if (e.target === dialog.current) dismiss()
-      }}
-      onCancel={(e) => {
-        e.preventDefault()
-        dismiss()
-      }}
-    >
-      <form onSubmit={submit}>
-        <div className="dialog-title">
-          {create ? <FilePlus2 size={20} className="accent" /> : <FolderOpen size={20} className="accent" />}
-          <h2>{title}</h2>
-          <span className="spacer" />
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="关闭"
-            disabled={busy === 'save'}
-            onClick={dismiss}
-          >
-            <X />
-          </button>
-        </div>
+    <Modal kind="project-dialog" title={title} close={close} busy={busy === 'save'}>
+      <form className="dialog-body" onSubmit={submit}>
         {create && (
           <label>
             项目名称
             <input
-              autoFocus
+              data-initial-focus
               maxLength={100}
               value={name}
               placeholder="例如，星际漫游"
@@ -282,8 +249,8 @@ export function ProjectDialog({ kind, close, state: s }) {
               <legend>起始模板</legend>
               <div className="template-choice">
                 {[
-                  ['blank', FilePlus2, '空白项目', '从自己的创意开始'],
-                  ['skybound', Gamepad2, 'Skybound', '可试玩的平台跳跃游戏'],
+                  ['blank', FilePlus2, '空白项目', '从零开始'],
+                  ['skybound', Gamepad2, 'Skybound', '平台跳跃示例'],
                 ].map(([id, Icon, title, desc]) => (
                   <button
                     key={id}
@@ -315,7 +282,7 @@ export function ProjectDialog({ kind, close, state: s }) {
           </div>
         )}
         <footer>
-          <button className="outline" type="button" onClick={dismiss} disabled={busy === 'save'}>
+          <button className="outline" type="button" onClick={close} disabled={busy === 'save'}>
             取消
           </button>
           <button className="primary" disabled={!!busy || !valid}>
@@ -333,6 +300,6 @@ export function ProjectDialog({ kind, close, state: s }) {
           </button>
         </footer>
       </form>
-    </dialog>
+    </Modal>
   )
 }

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import {
-  Radio,
   AudioLines,
   ChevronRight,
   ChevronDown,
@@ -8,27 +7,23 @@ import {
   Check,
   RotateCcw,
   ArrowUp,
-  GitMerge,
-  Wrench,
+  X,
   LoaderCircle,
-  Square,
   CornerDownRight,
   ArrowDown,
   CodeXml,
-  Shirt,
-  MoveHorizontal,
-  Activity,
   Headphones,
+  GitCommitHorizontal,
 } from 'lucide-react'
-import { Avatar, IconButton, clock } from './ui'
+import { IconButton, clock } from './Controls'
 import Playtest from './vibe/Playtest'
 import { Illustration } from './Broadcast.jsx'
-import { diffFiles, Stats } from './Preview'
+import './chat.css'
 
 const panels = {
-  jump: ['跳跃调节器', Activity],
-  look: ['角色与场景', Shirt],
-  move: ['移动与能力', MoveHorizontal],
+  jump: '跳跃调节器',
+  look: '角色与场景',
+  move: '移动与能力',
 }
 const panelFields = {
   jump: ['height', 'airtime'],
@@ -120,23 +115,44 @@ function Curve({ prefs: p, update }) {
     </svg>
   )
 }
-function Panel({ s, trial, update, reset, apply, saving, openMenu }) {
+function Panel({ s, trial, update, reset, apply, saving, act, close }) {
   const id = s.panel
   const custom = id === 'custom'
   const fields = custom ? s.custom.fields : panelFields[id]
-  const name = custom ? s.custom.title : panels[id][0]
+  const optionsList = Object.entries(s.custom ? { ...panels, custom: s.custom.title } : panels)
+  const changed = fields.some((k) => trial[k] !== (s.queued[k] ?? s.tuning[k]))
   const slider = (field) => <Slider {...{ field, value: trial[field], update }} />
   return (
     <section className="panel">
       <div className="panel-title">
-        <SlidersHorizontal size={17} />
-        <button onClick={openMenu}>
-          {name}
+        <label className="panel-select">
+          <select
+            aria-label="选择调节工具"
+            value={id}
+            onChange={(e) => act({ type: 'panel', panel: e.target.value })}
+          >
+            {optionsList.map(([key, name]) => (
+              <option value={key} key={key}>
+                {name}
+              </option>
+            ))}
+          </select>
           <ChevronDown size={14} />
-        </button>
+        </label>
         <div className="spacer" />
-        <IconButton label="重置预览" onClick={() => reset(fields)}>
-          <RotateCcw size={15} />
+        {(changed || saving) && (
+          <button className="primary apply" disabled={saving} onClick={() => apply(fields)}>
+            {saving && <LoaderCircle className="spin" />}
+            {saving ? '保存中' : '应用到工程'}
+          </button>
+        )}
+        {changed && (
+          <IconButton label="重置预览" onClick={() => reset(fields)}>
+            <RotateCcw size={15} />
+          </IconButton>
+        )}
+        <IconButton label="收起调节工具" onClick={close}>
+          <X size={15} />
         </IconButton>
       </div>
       {fields.includes('height') && <Curve prefs={trial} update={update} />}
@@ -152,6 +168,7 @@ function Panel({ s, trial, update, reset, apply, saving, openMenu }) {
             <button
               key={scarf}
               className="swatch"
+              aria-pressed={trial.scarf === scarf}
               aria-label={['红色', '黄色', '绿色', '蓝色', '紫色', '粉色'][i]}
               style={{ background: scarf }}
               onClick={() => update({ scarf })}
@@ -168,6 +185,7 @@ function Panel({ s, trial, update, reset, apply, saving, openMenu }) {
             <button
               key={sky}
               className={trial.sky === sky ? 'opt pick' : 'opt'}
+              aria-pressed={trial.sky === sky}
               onClick={() => update({ sky })}
             >
               {['白昼', '黄昏', '夜晚'][i]}
@@ -192,65 +210,74 @@ function Panel({ s, trial, update, reset, apply, saving, openMenu }) {
           <p>同高度最远水平距离约 {((trial.speed * trial.airtime) / 20).toFixed(1)} 格</p>
         </>
       )}
-      <button className="primary apply" disabled={saving} onClick={() => apply(fields)}>
-        {saving ? <LoaderCircle className="spin" /> : <GitMerge />}
-        {saving ? '正在合并…' : '应用到工程'}
-      </button>
     </section>
   )
 }
 
-function Message({ m, s, choose, showFrame }) {
+function Message({ m, s, open, showFrame, grouped, showPanel }) {
+  const [expanded, expand] = useState(false)
+  const longReport =
+    m.role === 'engineer' && !m.streaming && (m.text?.length > 175 || m.text?.split('\n').length > 6)
   const version = s.history.find((v) => v.sha === m.patch)
-  const [detail, load] = useState(null)
-  useEffect(() => {
-    if (!m.patch) return
-    if (m.patch === s.history[0].sha && !s.trees[0].dirty) {
-      load(s.diff)
-      return
-    }
-    if (version)
-      fetch('/api/diff?ref=' + m.patch)
-        .then((r) => r.json())
-        .then((d) => load(d.diff))
-        .catch(() => {})
-  }, [m.patch])
+  const visibleFrame = m.frame && (m.frame.source !== 'reel' || s.reels?.some((r) => r.id === m.frame.reel))
   if (m.role === 'system') return <div className="system-msg">{m.text}</div>
-  const file = diffFiles(detail || '')[0]
+  const Icon = m.role === 'engineer' ? CodeXml : AudioLines
+  const user = m.role === 'user'
   return (
-    <article className={'message ' + m.role}>
-      <Avatar role={m.role} />
+    <article className={'message ' + m.role + (grouped ? ' grouped' : '')}>
       <div className="message-body">
-        <div className="who">
-          <strong>{{ user: '你', host: '解说 Codex', engineer: '工程 Codex' }[m.role]}</strong>
-          {m.role === 'host' && <AudioLines className="waves" size={16} />}
-          {m.relay && <small>优先转交</small>}
-          <time>{clock(m.time, true)}</time>
-        </div>
-        <div className="copy">
-          {m.text
-            .split(/(`[^`]*`|\*\*[^*]*\*\*)/)
-            .map((part, i) =>
-              part.startsWith('`') ? (
-                <code key={i}>{part.slice(1, -1)}</code>
-              ) : part.startsWith('**') ? (
-                <strong key={i}>{part.slice(2, -2)}</strong>
-              ) : (
-                part
-              ),
-            )}
-          {m.streaming && <span className="cursor" />}
-        </div>
-        {m.frame && (m.frame.source !== 'reel' || s.reels?.some((r) => r.id === m.frame.reel)) && (
-          <Illustration s={s} message={m} choose={showFrame} />
+        {!user && !grouped && (
+          <div className="who">
+            <Icon size={15} />
+            <strong>{m.role === 'engineer' ? '工程' : '解说'}</strong>
+            <time title={clock(m.time, true)}>{clock(m.time)}</time>
+          </div>
+        )}
+        {m.text && (
+          <div className={longReport && !expanded ? 'copy excerpt' : 'copy'}>
+            {m.text
+              .split(/(\x60[^\x60]*\x60|\*\*[^*]*\*\*)/)
+              .map((part, i) =>
+                part.startsWith('`') ? (
+                  <code key={i}>{part.slice(1, -1)}</code>
+                ) : part.startsWith('**') ? (
+                  <strong key={i}>{part.slice(2, -2)}</strong>
+                ) : (
+                  part
+                ),
+              )}
+            {m.streaming && <span className="cursor" />}
+          </div>
+        )}
+        {longReport && (
+          <button className="report-toggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+            {expanded ? '收起' : '展开工程说明'}
+            <ChevronDown size={13} />
+          </button>
+        )}
+        {user && (
+          <div className="sent-by">
+            {m.relay ? '已转交工程 · ' : ''}
+            <time title={clock(m.time, true)}>{clock(m.time)}</time>
+          </div>
+        )}
+        {visibleFrame && <Illustration s={s} message={m} choose={showFrame} />}
+        {showPanel && (
+          <button className="file" onClick={showPanel}>
+            <SlidersHorizontal size={15} />
+            <span>{panels[m.panel] || s.custom?.title}</span>
+            <ChevronRight size={14} />
+          </button>
         )}
         {version && (
-          <button className="file" onClick={() => choose(m.patch, 'diff')}>
-            {file?.file.endsWith('.js') ? <b className="js">JS</b> : <CodeXml size={16} />}
-            <span>{file?.file || '查看代码变更'}</span>
-            <div className="spacer" />
-            {file && <Stats file={file} />}
-            <ChevronRight size={15} />
+          <button
+            className="file"
+            onClick={() => open('engineering', { tab: 'diff', sha: m.patch })}
+            title={'查看变更 · ' + version.title}
+          >
+            <GitCommitHorizontal size={16} />
+            <span>{version.title}</span>
+            <ChevronRight size={14} />
           </button>
         )}
       </div>
@@ -260,7 +287,6 @@ function Message({ m, s, choose, showFrame }) {
 
 export default function Chat({
   state: s,
-  choose,
   act,
   trial,
   update,
@@ -272,24 +298,74 @@ export default function Chat({
   enterGame,
   tryLatest,
   open,
+  section,
+  show,
+  collapsed,
+  heldVersion,
+  onRecording,
 }) {
-  const [testing, toggleTest] = useState(false)
-  const [recording, onRecording] = useState(false)
+  const testing = section === 'feedback'
+  const [tools, expand] = useState(false)
   const [text, type] = useState('')
   const [relay, forward] = useState(false)
   const [speaking, speak] = useState(false)
-  const [menu, toggle] = useState(false)
   const [near, atEnd] = useState(true)
   const stream = useRef(null),
     editor = useRef(null),
     lastSeen = useRef(new Set(s.messages.map((m) => m.id)))
-  const last = s.messages.at(-1)
+  const request = s.messages.findLast((m) => m.role === 'host' && m.panel)
+  const panelKey = s.panel === 'custom' ? JSON.stringify(s.custom) : s.panel
+  const oldPanel = useRef({ panelKey, requestId: request?.id })
+  const messages = s.messages.filter(
+    (m) => m.text || m.frame || (m === request && !tools && m.panel === s.panel),
+  )
+  const last = messages.at(-1)
+  const latest = messages.findLast((m) => m.role === 'engineer' || m.role === 'host')
+  const [read, markRead] = useState(latest?.id)
+  useEffect(() => {
+    if (!testing && !collapsed) markRead(latest?.id)
+  }, [testing, collapsed, latest?.id])
   const bottom = () => {
-    if (stream.current) stream.current.scrollTop = stream.current.scrollHeight
+    const box = stream.current
+    if (box) {
+      box.scrollTop = box.scrollHeight
+      atEnd(true)
+    }
   }
   useLayoutEffect(() => {
-    if (near || last.role === 'user') bottom()
-  }, [testing, last.id, last.text, last.frame?.title, s.panel, s.busy.engineer, s.busy.host])
+    if (!collapsed && !testing && (near || last?.role === 'user')) bottom()
+  }, [
+    testing,
+    collapsed,
+    tools,
+    last?.id,
+    last?.text,
+    last?.frame?.title,
+    s.panel,
+    s.busy.engineer,
+    s.busy.host,
+  ])
+  useLayoutEffect(() => {
+    if (testing || collapsed || !near) return
+    const observer = new ResizeObserver(bottom)
+    observer.observe(stream.current)
+    return () => observer.disconnect()
+  }, [testing, collapsed, near])
+  useEffect(() => {
+    const previous = oldPanel.current
+    if (s.tuning && (previous.panelKey !== panelKey || (request && previous.requestId !== request.id)))
+      expand(true)
+    oldPanel.current = { panelKey, requestId: request?.id }
+  }, [panelKey, request?.id, !!s.tuning])
+  useEffect(() => {
+    if (!tools) return
+    const key = (e) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) expand(false)
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [tools])
+
   useEffect(() => {
     for (const m of s.messages) {
       if (m.role === 'host' && !m.streaming && !lastSeen.current.has(m.id)) {
@@ -326,107 +402,109 @@ export default function Chat({
   const send = async () => {
     const msg = text.trim()
     if (!msg) return
+    if (!s.connected && !s.tuning) {
+      open('settings')
+      return
+    }
+    const askedForPanel = s.tuning && /调节器|调节工具|面板|调参/.test(msg)
     type('')
     forward(false)
     atEnd(true)
     if (editor.current) editor.current.style.height = ''
     try {
       await act({ type: 'chat', text: msg, relay }, true)
+      if (askedForPanel) expand(true)
     } catch (e) {
       notify(e.message)
       type((t) => t || msg)
+      if (relay) forward(true)
     }
   }
+
   return (
-    <aside className={testing ? 'testing' : ''}>
+    <aside id="side" hidden={collapsed} className={testing ? 'testing' : ''} aria-label="互动侧栏">
       <div className="chat-head">
-        <button className="aside-tab" aria-pressed={!testing} onClick={() => toggleTest(false)}>
-          <Radio size={18} />
-          直播解说
-        </button>
         <button
-          className={'aside-tab ' + (recording ? 'vt-live' : '')}
-          aria-pressed={testing}
-          onClick={() => toggleTest(true)}
+          className="aside-tab"
+          aria-pressed={!testing}
+          title={testing && latest?.id !== read ? '有新进展' : undefined}
+          onClick={() => show('chat')}
         >
+          直播解说{testing && latest?.id !== read && <i className="unread" aria-hidden="true" />}
+        </button>
+        <button className="aside-tab" aria-pressed={testing} onClick={() => show('feedback')}>
           试玩反馈
         </button>
-        <div className="spacer" />
-        <button
-          className={'voice ' + (speaking ? 'enabled' : '')}
-          aria-label="语音解说"
-          aria-pressed={speaking}
-          onClick={narration}
-        >
-          <Headphones size={17} />
-          语音
-          <span className="switch" aria-checked={speaking}>
-            <b />
-          </span>
-        </button>
+        <span className="spacer" />
+        {!testing && (
+          <IconButton
+            className="voice"
+            label={speaking ? '关闭语音解说' : '开启语音解说'}
+            aria-pressed={speaking}
+            onClick={narration}
+          >
+            <Headphones />
+          </IconButton>
+        )}
       </div>
       <Playtest {...{ s, enterGame, tryLatest, open, act, notify, onRecording }} visible={testing} />
       <div
         className="stream"
         ref={stream}
+        hidden={testing}
         onScroll={(e) => {
           const el = e.currentTarget
-          atEnd(el.scrollHeight - el.clientHeight - el.scrollTop < 36)
+          if (!testing && !collapsed) atEnd(el.scrollHeight - el.clientHeight - el.scrollTop < 38)
         }}
       >
-        {s.messages.map((m) => (
-          <Message key={m.id} {...{ m, s, choose, showFrame }} />
+        {messages.map((m, i) => (
+          <Message
+            key={m.id}
+            {...{ m, s, open, showFrame }}
+            showPanel={s.tuning && !tools && request === m && m.panel === s.panel ? () => expand(true) : null}
+            grouped={m.role === messages[i - 1]?.role && m.time - messages[i - 1].time < 90000}
+          />
         ))}
         {(s.busy.host || s.busy.engineer) && (
           <div className="thinking">
             <LoaderCircle size={13} className="spin" />
-            {s.busy.host ? '解说 Codex 正在准备画面' : '工程 Codex 正在开发'}…
+            {s.busy.engineer ? '工程正在开发…' : '解说正在准备画面…'}
           </div>
         )}
-        {s.tuning && <Panel {...{ s, trial, update, reset, apply, saving }} openMenu={() => toggle(true)} />}
-        {!!Object.keys(s.queued).length && (
-          <div className="thinking">用户参数待合并 · 可在工作树查看状态</div>
-        )}
+        {!!Object.keys(s.queued).length && <div className="thinking">已记录调参，等待工程保存。</div>}
       </div>
-      <div className="composer">
+      <div className="composer" hidden={testing}>
         {!near && (
           <button className="latest" onClick={bottom}>
             <ArrowDown size={14} />
             回到最新
           </button>
         )}
-        {menu && (
-          <>
-            <div className="catch" onClick={() => toggle(false)} />
-            <div className="menu">
-              {Object.entries(
-                s.custom ? { ...panels, custom: [s.custom.title, SlidersHorizontal] } : panels,
-              ).map(([id, [name, Icon]]) => (
-                <button
-                  key={id}
-                  onClick={() => {
-                    toggle(false)
-                    atEnd(true)
-                    act({ type: 'panel', panel: id })
-                    requestAnimationFrame(bottom)
-                  }}
-                >
-                  <Icon size={17} />
-                  {name}
-                  <div className="spacer" />
-                  {id === s.panel && <Check size={15} />}
-                </button>
-              ))}
+        {s.tuning &&
+          tools &&
+          (heldVersion ? (
+            <div className="panel">
+              <p>当前试玩的版本和工程不同。切换到新版或结束试玩后即可调参。</p>
             </div>
-          </>
-        )}
-        <div className="entry">
+          ) : (
+            <Panel {...{ s, trial, update, reset, apply, saving, act, close: () => expand(false) }} />
+          ))}
+        <div className={'entry' + (relay ? ' directing' : '')}>
           <textarea
             ref={editor}
+            id="message"
             rows="1"
             maxLength={4000}
             aria-label="对话内容"
-            placeholder={relay ? '输入要优先转交的修改需求…' : '和解说 Codex 聊聊…'}
+            placeholder={
+              relay
+                ? '告诉工程要修改什么…'
+                : s.connected
+                  ? '问解说，或描述想改的地方…'
+                  : s.tuning
+                    ? '询问玩法，或试试调参…'
+                    : '写下想法，连接 Codex 后发送…'
+            }
             value={text}
             onChange={(e) => {
               type(e.target.value)
@@ -441,38 +519,34 @@ export default function Chat({
             }}
           />
           <div className="row input-tools">
-            {s.tuning && (
-              <>
-                <button onClick={() => toggle(!menu)} aria-expanded={menu}>
-                  <Wrench size={16} />
-                  调节工具
-                </button>
-                <span className="divider" />
-              </>
-            )}
             <button
-              className={relay ? 'on' : ''}
+              className="route"
               aria-pressed={relay}
+              title={relay ? '取消直接转交' : '下一条消息优先发给工程 Codex'}
               onClick={() => {
                 forward(!relay)
                 editor.current.focus()
               }}
             >
-              <CornerDownRight size={16} />
-              转交工程
+              <CornerDownRight size={15} />
+              {relay ? '直接发给工程' : '转交工程'}
+              {relay && <Check size={13} />}
             </button>
-            <div className="spacer" />
-            {s.connected && (s.busy.engineer || s.busy.host) && (
-              <IconButton label="停止任务" onClick={() => act({ type: 'stop' })}>
-                <Square size={14} fill="currentColor" />
-              </IconButton>
+            {s.tuning && (
+              <button
+                className="tune-toggle"
+                aria-expanded={tools}
+                aria-label="调节工具"
+                onClick={() => expand(!tools)}
+                title="调节游戏参数"
+              >
+                <SlidersHorizontal size={14} />
+                调参
+              </button>
             )}
-            <IconButton
-              className="send"
-              label="发送"
-              onClick={() => (text.trim() ? send() : editor.current.focus())}
-            >
-              <ArrowUp size={19} strokeWidth={2.5} />
+            <span className="spacer" />
+            <IconButton className="send" label="发送" disabled={!text.trim()} onClick={send}>
+              <ArrowUp size={18} />
             </IconButton>
           </div>
         </div>

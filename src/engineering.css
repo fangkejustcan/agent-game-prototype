@@ -1,0 +1,185 @@
+.dialog.engineering {
+  width: min(880px, 94vw);
+}
+.engineering .modal-inner {
+  height: min(740px, 88dvh);
+}
+.eng-nav {
+  justify-content: space-between;
+  padding: 0 var(--space);
+  border-bottom: 1px solid var(--line);
+}
+.eng-nav .views button[aria-pressed='true']:after {
+  bottom: -1px;
+}
+.eng-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.revision {
+  margin: 12px var(--space);
+  position: relative;
+  min-width: 0;
+}
+.revision select {
+  cursor: pointer;
+  appearance: none;
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  height: 35px;
+  padding: 0 30px 0 10px;
+  background: var(--raised);
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.revision svg {
+  position: absolute;
+  right: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.diff-view,
+.logs,
+.trees {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  padding: 0 var(--space) var(--space);
+}
+.diff-view details {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.diff-view summary {
+  font: 13px var(--mono);
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+  background: var(--raised);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.stats {
+  margin-left: auto;
+  display: flex;
+  gap: 9px;
+  white-space: nowrap;
+  font: 12px var(--mono);
+}
+.stats span:first-child {
+  color: #86d8a0;
+}
+.stats span:last-child {
+  color: #ff9797;
+}
+.diff-lines {
+  white-space: pre;
+  font: 13px/1.65 var(--mono);
+  background: var(--stage);
+  overflow: auto;
+  color: #cdced3;
+}
+.diff-lines > div {
+  min-width: 100%;
+  width: max-content;
+  padding: 1px 14px;
+}
+.add {
+  background: #1d2c22;
+  color: #a2eabb;
+}
+.remove {
+  background: #311e21;
+  color: #ffbcbc;
+}
+.hunk {
+  background: #1e2530;
+  color: #91afd5;
+}
+.logs > div {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 13px 0;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.logs time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.log-role {
+  color: #b4b9bf;
+}
+.log-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.logs button {
+  gap: 1px;
+  margin-left: 10px;
+  color: #b5d191;
+  font: 12px var(--mono);
+}
+.tree-info {
+  border-bottom: 1px solid var(--line);
+  padding-block: 20px;
+}
+.tree-info strong {
+  font-weight: 600;
+}
+.tree-info .row {
+  gap: 8px;
+}
+.tree-info :is(.ok, .pending) {
+  font-size: 12px;
+}
+.tree-info .mono,
+.tree-info .path {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #c2c4c8;
+}
+.tree-info .path {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.tree-info .path .icon-btn {
+  margin-left: auto;
+}
+.tree-info pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  margin: 9px 0 13px;
+}
+.tree-info .commit {
+  width: max-content;
+  max-width: 100%;
+  height: 32px;
+}
+.eng-content > .error {
+  padding-inline: var(--space);
+}
+@media (max-width: 530px) {
+  .logs > div {
+    gap: 7px;
+  }
+  .logs time {
+    font-size: 10px;
+  }
+  .logs .log-role {
+    font-size: 11px;
+  }
+}

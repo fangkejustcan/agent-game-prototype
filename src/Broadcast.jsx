@@ -1,30 +1,24 @@
-import React, { useEffect, useMemo, useState, useRef } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  Radio,
   Gamepad2,
   Image as ImageIcon,
-  Eye,
-  EyeOff,
-  ChevronLeft,
-  ChevronRight,
-  Maximize,
-  Minimize,
-  ArrowRight,
-  PenTool,
-  History,
-  Pause,
   Play,
-  RotateCcw,
+  Pause,
   Layers,
+  ChevronRight,
+  ChevronLeft,
+  RotateCcw,
+  PenTool,
+  GitBranch,
 } from 'lucide-react'
-import { IconButton, clock } from './ui'
-import { imageSource, liveFrame, mediaVersion, mediaUrl, shotUrl, onAir } from './broadcast.mjs'
+import { IconButton, GameFrame, clock, Modal, Views } from './Controls'
+import { imageSource, mediaVersion, mediaUrl, shotUrl } from './broadcast.mjs'
 import './broadcast.css'
 
-function Thumbnail({ frame, s }) {
-  const [failed, fail] = useState(false)
+function Thumbnail({ frame, s, detail = false }) {
+  const [failed, fail] = useState('')
   const ink = frame.source && imageSource(frame.svg)
-  if (!frame.source) return <Storyboard frame={frame} compact />
+  if (!frame.source) return <Storyboard frame={frame} compact={!detail} />
   const url =
     frame.source === 'reel' && s.reels?.some((r) => r.id === frame.reel)
       ? shotUrl(s.project.id, frame.reel, frame.focus)
@@ -33,10 +27,10 @@ function Thumbnail({ frame, s }) {
         : frame.still
           ? '/api/still?project=' + s.project.id + '&version=' + encodeURIComponent(frame.version)
           : ''
-  if (url && !failed)
+  if (url && failed !== url)
     return (
       <>
-        <img className="drawn" loading="lazy" src={url} alt={frame.title} onError={() => fail(true)} />
+        <img className="drawn" loading="lazy" src={url} alt={frame.title} onError={() => fail(url)} />
         {ink && <img className="thumb-ink" src={ink} alt="" />}
       </>
     )
@@ -57,7 +51,7 @@ function Thumbnail({ frame, s }) {
   return (
     <div className="game-still">
       <Gamepad2 size={22} />
-      游戏实机
+      {detail ? '没有保存这帧的截图，结束试玩后可以切换游戏版本。' : '游戏实机'}
     </div>
   )
 }
@@ -83,7 +77,7 @@ export function Storyboard({ frame, compact = false }) {
   )
 }
 
-const reelType = {
+export const reelType = {
   feedback: '试玩现场',
   catalog: '现有素材',
   view: '工程查看',
@@ -93,7 +87,7 @@ const reelType = {
   generated: '生成图像',
 }
 
-function ReelPlayer({ project, reel, focus, following, hold, finish, spotlight }) {
+export function ReelPlayer({ project, reel, focus, following, hold, finish, spotlight }) {
   const length = reel.labels.length
   const [position, jump] = useState(following ? (spotlight ? length : 0) : focus)
   const [playing, play] = useState(following)
@@ -129,11 +123,11 @@ function ReelPlayer({ project, reel, focus, following, hold, finish, spotlight }
         onLoad={() => ready(index)}
         onError={() => ready(index)}
       />
-      <div className="reel-title">
-        <Layers size={14} />
-        <strong>{reelType[reel.kind]}</strong>
-        <span>{reel.labels[index]}</span>
-      </div>
+      {length > 1 && (
+        <div className="reel-title">
+          <span>{reel.labels[index]}</span>
+        </div>
+      )}
       {length > 1 && (
         <div className="reel-controls">
           <IconButton
@@ -173,257 +167,209 @@ function ReelPlayer({ project, reel, focus, following, hold, finish, spotlight }
   )
 }
 
-export function Broadcast({ s, frames, pin, select, notify, drawing, children }) {
-  const version = mediaVersion(s)
-  const [bad, setBad] = useState([])
-  const assets = (s.assets || []).filter((file) => !bad.includes(version + file))
-  const pinned = frames.find((m) => m.id === pin || (pin && m.frame.reel === pin))
-  const [finished, finish] = useState(null)
-  const latest = onAir(frames, finished)
-  const manualAsset = pin?.startsWith('asset:') && assets.find((file) => 'asset:' + file === pin)
-  const manualGame = pin === 'game' && s.preview
-  const manual = manualGame || manualAsset
-  const following = !pinned && !manual
-  const returnToGame = following && s.preview && latest?.frame.reel && finished === latest.id
-  const frame = manualAsset
-    ? { source: 'asset', asset: manualAsset, title: manualAsset.split('/').pop() }
-    : manualGame || returnToGame
-      ? { source: 'game', title: s.project.name }
-      : pinned?.frame || liveFrame(s, latest?.frame, assets)
-  const index = frames.indexOf(pinned || latest)
-  const current = frame === latest?.frame ? latest : pinned
-  const game = frame?.source === 'game'
-  const asset = frame?.source === 'asset'
-  const reel = s.reels?.find((r) => r.id === frame?.reel)
-  const [marks, showMarks] = useState(true)
-  const overlay = frame?.source && imageSource(frame.svg)
-  const ref = frame?.version || version
-  const committed = s.history.find((v) => v.sha === ref)
-  const stale = !reel && frame?.source && ref !== version && !committed
-  const source = reel ? reelType[reel.kind] : game ? '游戏实机' : asset ? '项目素材' : '解说示意'
-  const back = () => select(null)
-  const area = useRef(null)
-  const [full, expand] = useState(false)
-  useEffect(() => {
-    const onFull = () => expand(!!document.fullscreenElement)
-    document.addEventListener('fullscreenchange', onFull)
-    return () => document.removeEventListener('fullscreenchange', onFull)
-  }, [])
-  const status =
-    drawing === 'opening' ? '解说正在准备开场画面' : drawing === 'repair' ? '解说正在补画' : '解说正在绘制'
-  if (!frame)
-    return (
-      <section className="player broadcast">
-        <div className="screen live-board" role="status">
-          <div className="draw-wait">
-            <PenTool size={32} className="accent" />
-            <h2>{drawing ? status : '等待新的工程动态'}</h2>
-            <p>实机或素材就绪时会自动展示。</p>
-          </div>
-        </div>
-        <div className="controls">
-          <Radio size={16} className="accent" />
-          <strong>解说 Codex</strong>
-          <small>自动导播已开启</small>
-        </div>
-      </section>
-    )
+export function Illustration({ message: m, choose, s }) {
+  const frame = m.frame
+  const Icon =
+    frame.source === 'game'
+      ? Gamepad2
+      : frame.source === 'asset'
+        ? ImageIcon
+        : frame.source === 'reel'
+          ? Layers
+          : PenTool
+  const preview = (frame.source && frame.source !== 'game') || frame.still || (frame.svg && !frame.source)
   return (
-    <section className="player broadcast" ref={area}>
-      <div className="screen live-board">
-        {(s.preview || (game && committed?.preview)) &&
-          children(!game || !!stale, game && committed ? ref : s.history[0].sha)}
-        {reel ? (
-          <ReelPlayer
-            key={
-              pinned && pin !== reel.id
-                ? pinned.id
-                : latest?.camera === 'audience' && following
-                  ? latest.id
-                  : reel.id
-            }
-            spotlight={current?.camera === 'audience'}
-            project={s.project.id}
-            reel={reel}
-            focus={frame.focus}
-            following={following}
-            hold={() => {
-              if (!pinned) select(reel.id)
-            }}
-            finish={() => finish(latest.id)}
-          />
-        ) : stale ? (
-          <div className="draw-wait">
-            <p>这次未提交的预览已经更新。</p>
-            <button className="follow" onClick={back}>
-              跟随直播
-            </button>
-          </div>
-        ) : asset ? (
-          <img
-            className="drawn scene-asset"
-            src={mediaUrl(s.project.id, ref, frame.asset)}
-            alt={frame.asset}
-            onError={() => {
-              setBad((list) => [...list, version + frame.asset])
-              back()
-              notify('素材加载失败，已切回可用画面')
-            }}
-          />
-        ) : (
-          !game && <Storyboard frame={frame} />
-        )}
-        {!stale && overlay && marks && (
-          <img className="annotation" src={overlay} alt="解说标注" draggable={false} />
-        )}
-        {!frame.source && (current?.streaming || (following && drawing)) && (
-          <div className="inking">
-            <PenTool size={13} />
-            {status}
-          </div>
-        )}
-      </div>
-      <div className="controls">
-        <Radio size={16} className="accent" />
-        <strong title={frame.title}>{frame.title}</strong>
-        <small>
-          {source}　{current && clock(current.time, true)}
-        </small>
-        <div className="spacer" />
-        {overlay && !stale && (
-          <IconButton label={marks ? '隐藏标注' : '显示标注'} onClick={() => showMarks(!marks)}>
-            {marks ? <Eye /> : <EyeOff />}
-          </IconButton>
-        )}
-        {(s.preview || assets.length > 0 || !!s.reels?.length) && (
-          <label className="source-picker" title="选择直播画面">
-            {reel ? <Layers size={16} /> : asset ? <ImageIcon size={15} /> : <Gamepad2 size={16} />}
-            <span>{reel ? '过程' : asset ? '素材' : game ? '实机' : '镜头'}</span>
-            <select
-              aria-label="选择直播画面"
-              value={manual ? pin : reel && pinned ? reel.id : ''}
-              onChange={(e) => select(e.target.value || null)}
-            >
-              <option value="">自动跟随</option>
-              {s.preview && <option value="game">游戏实机</option>}
-              {[...(s.reels || [])].reverse().map((r) => (
-                <option key={r.id} value={r.id}>
-                  {reelType[r.kind]} · {clock(r.time, true)} · {r.labels.length} 帧
-                </option>
-              ))}
-              {assets.map((file) => (
-                <option key={file} value={'asset:' + file}>
-                  {file}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {frames.length > 0 && (
-          <>
-            <IconButton label="上一个画面" disabled={index <= 0} onClick={() => select(frames[index - 1].id)}>
-              <ChevronLeft />
-            </IconButton>
-            <code>
-              {index + 1} / {frames.length}
-            </code>
-            <IconButton
-              label="下一个画面"
-              disabled={index >= frames.length - 1}
-              onClick={() => select(frames[index + 1].id)}
-            >
-              <ChevronRight />
-            </IconButton>
-          </>
-        )}
-        <button
-          className={'follow ' + (following ? 'accent' : '')}
-          title={following ? '停留在当前画面' : '回到最新画面'}
-          disabled={following && !current && !frame.source}
-          onClick={() =>
-            select(following ? reel?.id || current?.id || (game ? 'game' : 'asset:' + frame.asset) : null)
-          }
-        >
-          {!following ? (
-            '跟随直播'
-          ) : (
-            <>
-              <Pause size={12} />
-              直播中
-            </>
-          )}
-        </button>
-        <IconButton
-          label={full ? '退出直播全屏' : '直播全屏'}
-          onClick={async () => {
-            try {
-              if (full) await document.exitFullscreen()
-              else await area.current.requestFullscreen()
-            } catch {
-              notify('浏览器暂不支持全屏')
-            }
-          }}
-        >
-          {full ? <Minimize /> : <Maximize />}
-        </IconButton>
-      </div>
-    </section>
-  )
-}
-
-export function Illustration({ message, choose, s }) {
-  return (
-    <button className="illustration" onClick={() => choose(message.id)} title="在左侧查看画面">
-      <div>
-        <Thumbnail s={s} frame={message.frame} />
-      </div>
-      <footer>
-        <PenTool size={13} />
-        <span>{message.frame.title}</span>
-        <ArrowRight size={14} />
-      </footer>
+    <button className="illustration" onClick={() => choose(m.id)} title={'查看画面 · ' + frame.title}>
+      {preview ? (
+        <div className="mini-shot">
+          <Thumbnail s={s} frame={frame} />
+        </div>
+      ) : (
+        <Icon size={15} />
+      )}
+      <span>{frame.title}</span>
+      <ChevronRight size={14} />
     </button>
   )
 }
 
-export function FrameStrip({ s, frames, pin, select, onHistory }) {
-  const idx = frames.findIndex((m) => m.id === pin || (pin && m.frame.reel === pin))
-  const active = idx === -1 ? frames.length - 1 : idx
-  const start = Math.max(0, Math.min(active - 2, frames.length - 5))
+function VersionThumb({ v, projectId, still }) {
+  const [failed, fail] = useState(false)
+  if (!v.preview)
+    return (
+      <div className="game-still">
+        <GitBranch size={17} />
+        仅代码
+      </div>
+    )
+  if (still && !failed)
+    return (
+      <img
+        className="drawn"
+        loading="lazy"
+        src={'/api/still?project=' + projectId + '&version=' + v.sha}
+        onError={() => fail(true)}
+        alt=""
+      />
+    )
   return (
-    <section className="timeline frames">
-      <div className="timeline-title">
-        <History size={19} />
-        <h2>画面回放</h2>
-        <span className="spacer" />
-        <button onClick={onHistory}>
-          游戏版本
-          <ChevronRight size={15} />
-        </button>
-      </div>
-      <div className="strip">
-        {frames.slice(start, start + 5).map((m, i) => (
-          <button
-            key={m.id}
-            className={'thumb ' + (i + start === active ? 'selected' : '')}
-            onClick={() => select(m.id)}
-            title={m.frame.title}
-          >
-            <div className="still">
-              <Thumbnail s={s} frame={m.frame} />
-              {m.frame.source === 'reel' && (
-                <span className="reel-stamp">
-                  <Layers size={12} />
-                  {s.reels.find((r) => r.id === m.frame.reel)?.labels.length} 帧
-                </span>
-              )}
-              <span className="stamp">{clock(m.time, true)}</span>
-              {m === frames.at(-1) && <span className="current">{m.streaming ? '绘制中' : '最新'}</span>}
-            </div>
-            <div className="thumb-label">{m.frame.title}</div>
+    <GameFrame
+      loading="lazy"
+      tabIndex="-1"
+      title={'快照 · ' + v.title}
+      src={'/play/' + projectId + '/' + v.sha + '/index.html?still'}
+    />
+  )
+}
+
+// The gallery exists only while requested. In particular, no game instances for
+// historical versions are left running underneath the current play session.
+export function Gallery({ state: s, frames, pin, select, close, initial, recording }) {
+  const items = [
+    ...(frames.length ? [['frames', '直播画面']] : []),
+    ...(s.assets?.length ? [['assets', '素材']] : []),
+    ...(!recording ? [['versions', '游戏版本']] : []),
+  ]
+  const [chosen, show] = useState(initial?.frame ? 'frames' : initial)
+  const [focus, inspect] = useState(initial?.frame)
+  const tab = items.some(([id]) => id === chosen) ? chosen : items[0]?.[0]
+  const latest = s.history[0].sha
+  const [page, go] = useState(0)
+  const size = tab === 'versions' ? 6 : 12
+  const rows =
+    tab === 'frames'
+      ? [...frames].reverse().map((m) => ({
+          id: m.id,
+          title: m.frame.title,
+          frame: m.frame,
+          time: m.time,
+          label: m.frame.reel ? reelType[s.reels?.find((r) => r.id === m.frame.reel)?.kind] : null,
+        }))
+      : tab === 'assets'
+        ? s.assets.map((asset) => ({
+            id: 'asset:' + asset,
+            title: asset,
+            frame: { source: 'asset', asset, title: asset },
+          }))
+        : tab === 'versions'
+          ? s.history.map((v) => ({
+              id: v.sha === latest && !s.trees[0].dirty ? 'game' : 'version:' + v.sha,
+              title: v.title,
+              version: v,
+              time: v.time,
+              label: v.sha.slice(0, 7),
+            }))
+          : []
+  const last = Math.max(0, Math.ceil(rows.length / size) - 1)
+  const current = Math.min(page, last)
+  const start = current * size
+  const detail = recording && rows.find((row) => row.id === focus)
+  const reel = detail?.frame?.reel && s.reels?.find((r) => r.id === detail.frame.reel)
+  const pick = (row) => {
+    if (recording) {
+      inspect(row.id)
+      return
+    }
+    select(row.id)
+    close()
+  }
+  return (
+    <Modal kind="gallery" title={detail ? detail.title : '回看'} close={close}>
+      {detail ? (
+        <div className="gallery-body">
+          <div className="still detail">
+            {reel ? (
+              <ReelPlayer
+                project={s.project.id}
+                reel={reel}
+                focus={detail.frame.focus}
+                following={false}
+                hold={() => {}}
+              />
+            ) : (
+              <Thumbnail s={s} frame={detail.frame} detail />
+            )}
+          </div>
+          <button className="all-frames" onClick={() => inspect(null)}>
+            <ChevronLeft size={15} />
+            全部画面
           </button>
-        ))}
-      </div>
-    </section>
+        </div>
+      ) : (
+        <>
+          {items.length > 1 && (
+            <Views
+              label="回看内容"
+              items={items}
+              value={tab}
+              change={(id) => {
+                show(id)
+                go(0)
+              }}
+            />
+          )}
+          <div className="gallery-body" key={tab + current}>
+            {recording && <p>试玩仍在记录，查看画面不会切换游戏。</p>}
+            {!rows.length && <p>暂时没有可回看的画面。</p>}
+            <div className={'grid-history ' + tab}>
+              {rows.slice(start, start + size).map((row, i) => {
+                const first = start + i === 0
+                const selected =
+                  pin === row.id ||
+                  (!!pin && pin === row.frame?.reel) ||
+                  (!pin && first && (tab === 'frames' || (tab === 'versions' && !s.trees[0].dirty)))
+                return (
+                  <button
+                    className={'thumb ' + (selected ? 'selected' : '')}
+                    key={row.version?.sha || row.id}
+                    title={row.title}
+                    aria-label={row.title}
+                    aria-pressed={selected}
+                    onClick={() => pick(row)}
+                  >
+                    <div className="still">
+                      {row.version ? (
+                        <VersionThumb
+                          projectId={s.project.id}
+                          v={row.version}
+                          still={frames.some((m) => m.frame.still && m.frame.version === row.version.sha)}
+                        />
+                      ) : (
+                        <Thumbnail s={s} frame={row.frame} />
+                      )}
+                      {first && tab !== 'assets' && (
+                        <span className="current">
+                          {tab === 'versions' && s.trees[0].dirty ? '最近提交' : '最新'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="thumb-label">{row.title}</div>
+                    {row.time && (
+                      <div className="thumb-info">
+                        <time>{clock(row.time, true)}</time>
+                        {row.label && <span>{row.label}</span>}
+                      </div>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+          {last > 0 && (
+            <div className="row gallery-pages">
+              <IconButton label="上一页" disabled={!current} onClick={() => go(current - 1)}>
+                <ChevronLeft />
+              </IconButton>
+              <span>
+                {current + 1} / {last + 1}
+              </span>
+              <IconButton label="下一页" disabled={current === last} onClick={() => go(current + 1)}>
+                <ChevronRight />
+              </IconButton>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
   )
 }

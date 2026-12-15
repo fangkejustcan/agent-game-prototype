@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { X } from 'lucide-react'
-import { Header, Dialog } from './ui'
+import './style.css'
+import { Header, Settings, Instructions } from './ui'
 import { ProjectDialog } from './Projects'
 import Preview from './Preview'
+import Engineering from './Engineering'
+import { Gallery } from './Broadcast.jsx'
 import Chat from './Chat'
-import { forDisplay, legacyOpening, mediaVersion } from './broadcast.mjs'
-import './style.css'
+import { forDisplay, legacyOpening, mediaVersion, broadcastFrames } from './broadcast.mjs'
 import './projects.css'
 
 function App() {
@@ -43,32 +45,59 @@ function App() {
 }
 
 function Workspace({ s, offline }) {
-  const [modal, open] = useState('')
-  const [past, see] = useState(null)
-  const [chosenTab, setTab] = useState(null)
-  const tab = chosenTab || (location.hash === '#visual' || s.connected ? 'visual' : 'play')
+  const [modal, setModal] = useState(null)
+  const [collapsed, fold] = useState(false)
+  const [section, show] = useState('chat')
+  const [recording, setRecording] = useState(false)
   const [pin, select] = useState(null)
-  const showFrame = (id) => {
-    see(null)
-    setTab('visual')
-    select(id)
-  }
   const [playtestBuild, holdBuild] = useState(null)
   const [draft, edit] = useState({})
   const [saving, save] = useState(false)
+  const [stopping, stoppingTask] = useState(false)
   const [toast, note] = useState('')
-  const timer = useRef(null),
-    game = useRef(null),
+  const game = useRef(null),
     jump = useRef(null),
-    playtesting = useRef(false)
+    timer = useRef(null),
+    returnTo = useRef(null)
+  const head = s.history[0].sha
+  const frames = broadcastFrames(s)
+  const open = (kind, initial) => setModal({ kind, initial })
+  const close = () => setModal(null)
+  const toggleSidebar = () => fold((v) => !v)
+  const feedback = () => {
+    fold(false)
+    show('feedback')
+  }
+  const mark = () => {
+    feedback()
+    window.dispatchEvent(new Event('devcast:playtest-mark'))
+  }
+  const compose = () => {
+    fold(false)
+    show('chat')
+    requestAnimationFrame(() => document.getElementById('message')?.focus())
+  }
   const notify = (text) => {
     note(text)
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => note(''), 4400)
+    timer.current = setTimeout(() => note(''), 4200)
   }
   useEffect(() => {
     document.title = s.project.name + ' · DevCast'
+    const toggle = (e) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.code === 'KeyB' &&
+        !e.altKey &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault()
+        toggleSidebar()
+      }
+    }
+    document.addEventListener('keydown', toggle)
     return () => {
+      document.removeEventListener('keydown', toggle)
       clearTimeout(jump.current)
       clearTimeout(timer.current)
       window.speechSynthesis?.cancel()
@@ -84,7 +113,7 @@ function Workspace({ s, offline }) {
       const data = await r.json()
       if (!r.ok) throw Error(data.error || '请求失败')
       if (body.type === 'connect') {
-        if (!playtesting.current) showFrame(null)
+        if (!returnTo.current) select(null)
         // Pre-upgrade processes have no on-connect hook. Only the tab whose
         // connection succeeded can request an opening, never a passive viewer.
         if (!s.visualHost && !data.visualHost) {
@@ -98,19 +127,24 @@ function Workspace({ s, offline }) {
       return false
     }
   }
-  const head = s.history[0].sha,
-    selected = s.history.some((v) => v.sha === past) ? past : head
-  const choose = (sha, newTab = 'play') => {
-    see(sha === head ? null : sha)
-    setTab(newTab)
+
+  const stop = async () => {
+    stoppingTask(true)
+    await act({ type: 'stop' })
+    stoppingTask(false)
   }
   const trial = { ...s.tuning, ...s.queued, ...draft }
+  const build = { head, version: mediaVersion(s), trial: s.tuning ? trial : null }
+  const heldVersion = !!playtestBuild && playtestBuild.version !== build.version
   const update = (patch) => {
-    edit((d) => ({ ...d, ...patch }))
-    if (selected !== head || tab !== 'play') {
-      choose(head)
-      notify('已回到最新版本试调')
-    }
+    if (heldVersion) return
+    edit((d) => {
+      const next = { ...d, ...patch }
+      for (const k of Object.keys(patch)) if (next[k] === (s.queued[k] ?? s.tuning[k])) delete next[k]
+      return next
+    })
+    if (!returnTo.current) select('game')
+    else holdBuild({ ...build, trial: { ...trial, ...patch } })
     if ('height' in patch || 'airtime' in patch) {
       clearTimeout(jump.current)
       jump.current = setTimeout(() => game.current?.test({ ...trial, ...patch }), 160)
@@ -119,91 +153,127 @@ function Workspace({ s, offline }) {
   const reset = (fields) => {
     const patch = Object.fromEntries(fields.map((k) => [k, s.queued[k] ?? s.tuning[k]]))
     update(patch)
-    edit((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !fields.includes(k))))
     notify('已恢复工程中的参数')
   }
   const apply = async (fields) => {
-    if (saving) return
+    if (saving || heldVersion) return
     const changes = Object.fromEntries(
-      fields.filter((k) => trial[k] !== s.tuning[k] || k in s.queued).map((k) => [k, trial[k]]),
+      fields.filter((k) => trial[k] !== (s.queued[k] ?? s.tuning[k])).map((k) => [k, trial[k]]),
     )
-    if (!Object.keys(changes).length) {
-      choose(head)
-      if (s.panel === 'jump') game.current?.test(trial)
-      notify('当前参数已与工程同步，拖动滑块可试调')
-      return
-    }
+    if (!Object.keys(changes).length) return
     save(true)
     if (await act({ type: 'tune', changes })) {
       edit((d) =>
         Object.fromEntries(Object.entries(d).filter(([key, v]) => !fields.includes(key) || v !== trial[key])),
       )
-      choose(head)
+      if (!returnTo.current) select('game')
       notify(s.busy.engineer ? '已优先记录用户设置' : '已应用到游戏工程')
     }
     save(false)
   }
-  // Hold the running iframe while another worktree changes. The game can be
-  // switched to the new build on demand without ending the recording.
-  const build = { head, version: mediaVersion(s), trial: s.tuning ? trial : null }
+
+  // Keep the game running across engineering saves. A deliberate upgrade
+  // should not send someone playing a historical version back to the old build.
   const tryLatest = () => {
+    if (returnTo.current?.historical) returnTo.current.pin = 'game'
     holdBuild(build)
-    if (tab === 'visual' && document.querySelector('.live-game iframe')) select('game')
-    else choose(head)
+    select('game')
+    requestAnimationFrame(() => document.querySelector('iframe[data-playtest]')?.focus())
   }
   const enterGame = () => {
-    playtesting.current = true
-    const live = tab === 'visual' && s.preview && document.querySelector('.live-game iframe')
-    holdBuild(build)
-    if (live) {
-      select('game')
-      setTab('visual')
-    } else if (tab !== 'play') choose(head)
-    else setTab('play')
+    const previous = document.querySelector('.live-game:not([hidden]) iframe[data-playtest]')
+    const recordedVersion = previous?.dataset.playtest
+    const old =
+      recordedVersion && recordedVersion !== build.version && s.history.find((v) => v.sha === recordedVersion)
+    returnTo.current = { pin, historical: !!old }
+    holdBuild(old ? { head: old.sha, version: old.sha, trial: null } : build)
+    select('game')
     return () => {
-      playtesting.current = false
+      select(returnTo.current?.pin ?? null)
+      returnTo.current = null
       holdBuild(null)
-      if (live) select((value) => (value === 'game' ? pin : value))
     }
   }
-  const canTryLatest =
-    s.preview &&
-    playtestBuild &&
-    (build.version !== playtestBuild.version || (tab === 'play' && selected !== head))
-  const shared = {
-    enterGame,
-    playtestBuild,
-    tryLatest: canTryLatest ? tryLatest : null,
-    open,
-    state: s,
-    act,
-    choose,
-    notify,
-    trial,
-    pin,
-    select,
-    showFrame,
+  const showFrame = (id) => {
+    if (returnTo.current) {
+      open('review', { frame: id })
+      return
+    }
+    select(id)
   }
+  const shared = { state: s, act, open, notify }
   return (
     <>
-      <Header state={s} open={open} offline={offline} />
-      <div className="workspace">
-        <Preview {...shared} {...{ selected, open, game, tab, setTab }} />
-        <Chat {...shared} {...{ update, reset, apply, saving }} />
+      <Header
+        {...{
+          state: s,
+          open,
+          offline,
+          collapsed,
+          toggleSidebar,
+          recording,
+          feedback,
+          stop,
+          stopping,
+          section,
+        }}
+      />
+      <div className={'workspace' + (collapsed ? ' compact' : '')}>
+        <Preview
+          {...shared}
+          {...{
+            pin,
+            select,
+            game,
+            trial,
+            playtestBuild,
+            frames,
+            compose,
+            mark,
+            feedbackVisible: section === 'feedback' && !collapsed,
+            review: (which) => open('review', which),
+          }}
+        />
+        <Chat
+          {...shared}
+          {...{
+            trial,
+            update,
+            reset,
+            apply,
+            saving,
+            showFrame,
+            enterGame,
+            section,
+            show,
+            collapsed,
+            heldVersion,
+            onRecording: setRecording,
+            tryLatest: heldVersion && s.preview ? tryLatest : null,
+          }}
+        />
       </div>
-      {modal === 'create' || modal === 'folder' ? (
-        <ProjectDialog kind={modal} state={s} close={() => open('')} />
-      ) : (
-        modal && <Dialog kind={modal} selected={selected} {...shared} close={() => open('')} />
-      )}
+      {modal &&
+        (modal.kind === 'create' || modal.kind === 'folder' ? (
+          <ProjectDialog kind={modal.kind} state={s} close={close} />
+        ) : modal.kind === 'engineering' ? (
+          <Engineering {...shared} initial={modal.initial} close={close} />
+        ) : modal.kind === 'review' ? (
+          <Gallery
+            {...{ state: s, frames, pin, select, close, recording: !!playtestBuild, initial: modal.initial }}
+          />
+        ) : modal.kind === 'project' ? (
+          <Instructions close={close} />
+        ) : (
+          <Settings {...shared} close={close} />
+        ))}
       {toast && (
         <button className="toast" role="status" onClick={() => note('')}>
           {toast}
-          <X size={15} />
+          <X size={14} />
         </button>
       )}
     </>
   )
 }
-
 createRoot(document.getElementById('root')).render(<App />)

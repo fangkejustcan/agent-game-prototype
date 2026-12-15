@@ -73,6 +73,23 @@ test('host can compose a panel and relay only the most recent user text once', a
   )
 })
 
+test('a repeated narrator tool request has its own message, even when it contains only the command', async () => {
+  const s = new Studio({ state: () => ({}) }, () => {})
+  const send = (id, text) => s.handle({ role: 'host', type: 'message', id, text })
+  await send('one', '拖动曲线就能试跳。[[jump]]')
+  await send('two', '[[jump]]')
+  await send('three', '[[panel:跑跳手感|height,speed]]')
+  await send('four', '[[panel:非法|unknown]]')
+  const { messages, custom } = s.state()
+  assert.deepEqual(
+    messages.map((m) => m.panel),
+    ['jump', 'jump', 'custom'],
+  )
+  assert.notEqual(messages[0].id, messages[1].id)
+  assert.deepEqual(custom.fields, ['height', 'speed'])
+  assert.equal(messages[0].text, '拖动曲线就能试跳。')
+})
+
 test('playable commits, local requests, user priority, and merge conflict recovery', async (t) => {
   const f = await fixture()
   t.after(() => f.clean())
